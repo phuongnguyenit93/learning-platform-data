@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng Server-Sent Events và Định dạng event-stream"
+    questions:
+      - index: 0
+        question: 'SSE thường phù hợp nhất với kiểu trao đổi dữ liệu nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Server đẩy sự kiện một chiều tới client qua HTTP'
+            explanation: 'Đúng. Server-Sent Events (SSE) là chuẩn truyền sự kiện một chiều từ server xuống client trên một kết nối HTTP dài hạn, phù hợp cho thông báo, tiến độ hoặc bảng giá cập nhật liên tục.'
+          - id: B
+            answer: 'Client và server cùng gửi dữ liệu hai chiều liên tục'
+            explanation: 'Sai. Giao tiếp hai chiều song công (full-duplex) qua một kết nối liên tục là thế mạnh của WebSocket, không phải SSE.'
+          - id: C
+            answer: 'Client gửi nhiều request nối tiếp trên một RPC stream'
+            explanation: 'Sai. Gửi nhiều thông điệp từ client theo mô hình RPC stream là đặc trưng của gRPC client/bidirectional streaming, còn SSE chỉ truyền dữ liệu từ server về client.'
+          - id: D
+            answer: 'Server nhận luồng message từ client rồi trả một response'
+            explanation: 'Sai. SSE không hỗ trợ client stream nhiều thông điệp lên server trong cùng một kênh; client chỉ gửi một HTTP request mở kết nối ban đầu.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Trong trình duyệt, EventSource mặc định thiết lập kết nối SSE bằng phương thức nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gửi HTTP POST kèm body đăng ký sự kiện'
+            explanation: 'Sai. API `EventSource` chuẩn của trình duyệt không hỗ trợ gửi HTTP POST hay truyền request body khi thiết lập kết nối.'
+          - id: B
+            answer: 'Gửi HTTP GET tới URL của nguồn sự kiện'
+            explanation: 'Đúng. Theo đặc tả HTML Living Standard, `new EventSource(url)` luôn mở kết nối bằng phương thức HTTP GET kèm header `Accept: text/event-stream`.'
+          - id: C
+            answer: 'Gửi HTTP PUT để tạo một stream phản hồi'
+            explanation: 'Sai. `EventSource` không sử dụng HTTP PUT; mọi tham số lọc nếu có thường đi qua URL hoặc cookie/session.'
+          - id: D
+            answer: 'Gửi HTTP PATCH để kích hoạt luồng dữ liệu'
+            explanation: 'Sai. Phương thức HTTP PATCH dùng để cập nhật một phần tài nguyên, không phải phương thức thiết lập stream của `EventSource`.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Khi server trả về luồng SSE, Content-Type nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'application/json cho từng khối sự kiện liên tiếp'
+            explanation: 'Sai. Nếu server trả về `application/json`, `EventSource` của trình duyệt sẽ từ chối luồng và phát lỗi vì không đúng định dạng event-stream.'
+          - id: B
+            answer: 'application/octet-stream cho từng sự kiện mới'
+            explanation: 'Sai. `application/octet-stream` biểu thị dữ liệu nhị phân tùy ý, còn SSE là giao thức văn bản thuần theo chuẩn event-stream.'
+          - id: C
+            answer: 'application/x-ndjson cho dòng dữ liệu SSE'
+            explanation: 'Sai. NDJSON dùng cho luồng JSON phân tách theo dòng, không hỗ trợ các trường chuẩn của SSE như `event:`, `id:`, `retry:` và không tương thích với `EventSource`.'
+          - id: D
+            answer: 'text/event-stream cho nội dung phát sự kiện'
+            explanation: 'Đúng. Trình duyệt yêu cầu phản hồi SSE phải có header `Content-Type: text/event-stream` để kích hoạt bộ phân tích event-stream.'
+        correctAnswerId: D
+      - index: 3
+        question: 'SSE theo chuẩn HTML sử dụng cách mã hóa nội dung stream nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dữ liệu event-stream được giải mã theo UTF-8'
+            explanation: 'Đúng. Đặc tả HTML quy định luồng `text/event-stream` luôn phải được giải mã theo chuẩn UTF-8 (và loại bỏ BOM UTF-8 nếu có ở đầu luồng).'
+          - id: B
+            answer: 'Mỗi client tự chọn bảng mã theo Accept-Charset'
+            explanation: 'Sai. SSE cố định bảng mã UTF-8 ở cấp đặc tả để đảm bảo nhất quán đa nền tảng, không thương lượng charset qua `Accept-Charset`.'
+          - id: C
+            answer: 'Payload mặc định được mã hóa theo UTF-16'
+            explanation: 'Sai. Chuẩn `text/event-stream` không sử dụng UTF-16 mà bắt buộc giải mã theo UTF-8.'
+          - id: D
+            answer: 'Payload bắt buộc phải nén và mã hóa Base64'
+            explanation: 'Sai. Dữ liệu `data:` trong SSE là văn bản UTF-8 thuần (thường là JSON hoặc chuỗi), không bắt buộc phải nén hay mã hóa Base64.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Trong định dạng SSE, dòng bắt đầu bằng data: có tác dụng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ định tên sự kiện để chọn event listener'
+            explanation: 'Sai. Tên loại sự kiện để trình duyệt điều hướng đến listener tương ứng được khai báo bằng dòng `event:`, không phải `data:`.'
+          - id: B
+            answer: 'Đặt định danh cho event sắp được phát đi'
+            explanation: 'Sai. Định danh sự kiện dùng cho reconnect được khai báo bằng trường `id:`, không phải `data:`.'
+          - id: C
+            answer: 'Đặt khoảng thời gian chờ giữa các lần reconnect'
+            explanation: 'Sai. Thời gian chờ kết nối lại tính bằng mili giây được đặt qua trường `retry:`, không phải `data:`.'
+          - id: D
+            answer: 'Cung cấp dữ liệu payload cho sự kiện hiện tại'
+            explanation: 'Đúng. Dòng `data:` chứa nội dung dữ liệu của sự kiện sẽ được đưa vào thuộc tính `event.data` khi trình duyệt phát sự kiện tới listener.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Điều kiện nào thường khiến một SSE event được phát đến listener?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gặp dòng id: với giá trị khác định danh trước'
+            explanation: 'Sai. Dòng `id:` chỉ cập nhật bộ đệm `lastEventId` của sự kiện đang xây dựng chứ chưa kích hoạt phát sự kiện.'
+          - id: B
+            answer: 'Gặp dòng event: với tên sự kiện hợp lệ'
+            explanation: 'Sai. Dòng `event:` chỉ gán tên cho sự kiện hiện tại, sự kiện vẫn chưa được phát đi cho tới khi kết thúc khối.'
+          - id: C
+            answer: 'Gặp một dòng data: mà chưa có ký tự xuống dòng'
+            explanation: 'Sai. Nếu một dòng chưa kết thúc và chưa có dòng trống phân cách thì một khối sự kiện có thể vẫn còn các dòng `data:` tiếp theo.'
+          - id: D
+            answer: 'Gặp dòng trống kết thúc khối sự kiện hiện tại'
+            explanation: 'Đúng. Trong cú pháp SSE, một dòng trống (tức hai lần xuống dòng liên tiếp như `\\n\\n`) đánh dấu ranh giới kết thúc khối để parser phát event (nếu có dữ liệu trong buffer).'
+        correctAnswerId: D
+      - index: 6
+        question: 'Nhiều dòng data: liên tiếp trong cùng một SSE event được diễn giải thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ lấy giá trị của dòng data: xuất hiện đầu tiên'
+            explanation: 'Sai. Bộ phân tích SSE không bỏ qua các dòng `data:` phía sau mà nối toàn bộ các dòng trong cùng một khối sự kiện.'
+          - id: B
+            answer: 'Chỉ lấy giá trị của dòng data: xuất hiện cuối cùng'
+            explanation: 'Sai. Các dòng `data:` trước không bị ghi đè mà được giữ lại và ghép nối theo đúng thứ tự xuất hiện.'
+          - id: C
+            answer: 'Ghép giá trị các dòng với ký tự xuống dòng ở giữa'
+            explanation: 'Đúng. Theo đặc tả, mỗi dòng `data:` nối phần giá trị vào buffer kèm một ký tự `\\n`, và ký tự `\\n` cuối cùng được cắt bỏ khi phát sự kiện.'
+          - id: D
+            answer: 'Phát mỗi dòng data: thành một event riêng biệt'
+            explanation: 'Sai. Các dòng `data:` chỉ tạo thành event riêng khi có dòng trống nằm xen giữa chúng; nếu đứng liền nhau trong cùng khối thì chỉ phát 1 event duy nhất.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Trường event: trong một khối SSE ảnh hưởng gì đến phía trình duyệt?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt thời gian giữ kết nối HTTP đang được mở'
+            explanation: 'Sai. Trường `event:` không kiểm soát timeout hay vòng đời của kết nối HTTP.'
+          - id: B
+            answer: 'Đặt định danh sự kiện để khôi phục khi kết nối lại'
+            explanation: 'Sai. Định danh sự kiện dùng cho khôi phục khi reconnect được chỉ định bằng trường `id:`, không phải `event:`.'
+          - id: C
+            answer: 'Đặt mã lỗi HTTP cho từng thông điệp được gửi'
+            explanation: 'Sai. Mã trạng thái HTTP chỉ được gửi một lần ở phần header phản hồi ban đầu, không gửi trong từng event qua trường `event:`.'
+          - id: D
+            answer: 'Đặt tên loại sự kiện để chọn listener tương ứng'
+            explanation: 'Đúng. Giá trị của `event:` gán tên sự kiện (ví dụ `stock` hoặc `orderUpdated`) để trình duyệt gọi đúng callback đã đăng ký bằng `addEventListener(name, ...)`.'
+        correctAnswerId: D
+      - index: 8
+        question: 'Trường id: trong SSE thường phục vụ mục đích gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt lại khoảng chờ kết nối cho trình duyệt'
+            explanation: 'Sai. Khoảng chờ giữa các lần tự động kết nối lại được thiết lập bởi trường `retry:`.'
+          - id: B
+            answer: 'Chọn tên callback xử lý một sự kiện tùy biến'
+            explanation: 'Sai. Việc chọn tên callback/listener tùy biến do trường `event:` đảm nhận.'
+          - id: C
+            answer: 'Đặt ID của kết nối TCP đang phục vụ client'
+            explanation: 'Sai. `id:` gắn ở cấp từng event ứng dụng chứ không định danh kết nối TCP ở tầng vận chuyển.'
+          - id: D
+            answer: 'Lưu ID event cuối để hỗ trợ kết nối lại'
+            explanation: 'Đúng. Khi nhận trường `id:`, `EventSource` cập nhật `lastEventId` (và đặt `event.lastEventId`), sau đó tự động gửi qua header `Last-Event-ID` nếu kết nối lại.'
+        correctAnswerId: D
+      - index: 9
+        question: 'Trường retry: hợp lệ trong SSE định nghĩa giá trị nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Số lần tối đa server phát lại cùng một event'
+            explanation: 'Sai. `retry:` không giới hạn số lần phát lại event mà thiết lập khoảng thời gian chờ của client trước khi thử nối lại.'
+          - id: B
+            answer: 'Số mili giây chờ trước một lần kết nối lại'
+            explanation: 'Đúng. Giá trị số nguyên của `retry:` cập nhật reconnection time (tính bằng mili giây) mà trình duyệt sẽ đợi trước khi tự động reconnect sau khi mất kết nối.'
+          - id: C
+            answer: 'Số giây dành cho mỗi lần xử lý một message'
+            explanation: 'Sai. Đơn vị của `retry:` trong SSE là mili giây, không phải giây, và dùng cho lịch kết nối lại chứ không phải timeout xử lý message.'
+          - id: D
+            answer: 'Số event cần đợi trước khi gửi dữ liệu mới'
+            explanation: 'Sai. `retry:` không quy định kích thước lô hay số lượng sự kiện chờ gom.'
+        correctAnswerId: B
+      - index: 10
+        question: 'Trong event-stream, dòng bắt đầu bằng dấu hai chấm đơn có ý nghĩa gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dòng comment không phát thành sự kiện ứng dụng'
+            explanation: 'Đúng. Mọi dòng bắt đầu bằng `:` bị bộ phân tích SSE bỏ qua, thường dùng làm dòng chú thích hoặc heartbeat giữ kết nối sống mà không kích hoạt listener phía client.'
+          - id: B
+            answer: 'Là trường báo lỗi để trình duyệt ngắt kết nối'
+            explanation: 'Sai. Dòng bắt đầu bằng `:` không mang ý nghĩa báo lỗi và cũng không làm trình duyệt đóng kết nối.'
+          - id: C
+            answer: 'Là cách phát một event có tên mặc định là colon'
+            explanation: 'Sai. Trình duyệt không phát bất kỳ sự kiện ứng dụng nào khi nhận dòng bắt đầu bằng dấu hai chấm.'
+          - id: D
+            answer: 'Là dòng thông báo đổi định danh event hiện tại'
+            explanation: 'Sai. Việc cập nhật định danh sự kiện hiện tại sử dụng cú pháp `id: <value>`, không dùng dòng comment `:`.'
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "EventSource Client, Reconnect và Last-Event-ID"
+    questions:
+      - index: 0
+        question: 'Khi EventSource tự kết nối lại sau khi đã nhận id, thông tin nào thường được gửi?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Header If-None-Match mang ID của từng event'
+            explanation: 'Sai. `If-None-Match` là header kiểm tra ETag cho caching HTTP thông thường, không phải cơ chế resume chuẩn của `EventSource`.'
+          - id: B
+            answer: 'Header Content-Range mang chỉ số event đã lưu'
+            explanation: 'Sai. `Content-Range` là response header mô tả phạm vi byte của payload HTTP, không dùng để trình duyệt gửi lại ID sự kiện SSE.'
+          - id: C
+            answer: 'Header Last-Event-ID mang định danh đã lưu'
+            explanation: 'Đúng. Khi `lastEventId` khác rỗng, `EventSource` tự động đính kèm HTTP request header `Last-Event-ID` trong lần gọi reconnect để server biết cần phát tiếp từ đâu.'
+          - id: D
+            answer: 'Header Authorization mang ID sự kiện cuối'
+            explanation: 'Sai. `Authorization` dùng để truyền thông tin xác thực như Bearer token, không dùng để mang `lastEventId` của SSE.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Khi mạng bị ngắt tạm thời, EventSource thường có hành vi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tự chuyển thành WebSocket để giữ phiên dữ liệu'
+            explanation: 'Sai. `EventSource` chỉ hoạt động trên giao thức HTTP với định dạng `text/event-stream`, không tự nâng cấp hay chuyển sang WebSocket.'
+          - id: B
+            answer: 'Tự thử kết nối lại theo thời gian chờ retry'
+            explanation: 'Đúng. Khi mất kết nối tạm thời (và không bị đóng bởi `close()` hoặc HTTP 204), `EventSource` chuyển trạng thái sang `CONNECTING`, phát sự kiện `error` rồi tự reconnect sau khoảng `retry`.'
+          - id: C
+            answer: 'Tự tạo yêu cầu POST cho tất cả event đã mất'
+            explanation: 'Sai. `EventSource` luôn reconnect bằng HTTP GET (kèm `Last-Event-ID` nếu có), không gửi POST.'
+          - id: D
+            answer: 'Tự bảo đảm replay dù server không lưu event'
+            explanation: 'Sai. Trình duyệt chỉ gửi lại `Last-Event-ID`, còn việc lưu trữ và phát lại event đã mất hoàn toàn phụ thuộc vào logic phía server.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Cách nào chủ động ngừng EventSource và chặn tự reconnect?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi preventDefault() trên sự kiện message cuối'
+            explanation: 'Sai. `preventDefault()` trên `MessageEvent` không tác động đến trạng thái kết nối hay cơ chế tự động kết nối lại của `EventSource`.'
+          - id: B
+            answer: 'Đổi readyState thành CLOSED trực tiếp từ JavaScript'
+            explanation: 'Sai. Thuộc tính `readyState` của `EventSource` là read-only theo chuẩn DOM, không thể gán trực tiếp để đóng kết nối.'
+          - id: C
+            answer: 'Gọi close() trên đối tượng EventSource đang mở'
+            explanation: 'Đúng. Phương thức `eventSource.close()` đóng ngay kết nối HTTP hiện tại (nếu có), chuyển `readyState` sang `CLOSED` (2) và dừng hoàn toàn chu kỳ tự reconnect.'
+          - id: D
+            answer: 'Gửi một event: close từ server mà không đóng stream'
+            explanation: 'Sai. Tên sự kiện `close` chỉ là tên tùy biến ở mức ứng dụng; nếu không gọi `eventSource.close()` ở client (hoặc đóng stream kèm HTTP 204 khi reconnect), client vẫn tiếp tục mở hoặc thử nối lại.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Với SSE event không có tên tùy chỉnh, trình duyệt thường xử lý bằng cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuyển tới listener kiểu message mặc định'
+            explanation: 'Đúng. Khi khối SSE không có dòng `event:` (hoặc có giá trị rỗng), đặc tả gán loại sự kiện mặc định là `message`, gọi tới `onmessage` hoặc `addEventListener("message", ...)`.'
+          - id: B
+            answer: 'Chuyển sự kiện tới listener kiểu open mặc định'
+            explanation: 'Sai. Sự kiện `open` chỉ được phát một lần mỗi khi kết nối SSE thiết lập thành công, không dùng để nhận payload dữ liệu.'
+          - id: C
+            answer: 'Chuyển sự kiện tới listener kiểu error mặc định'
+            explanation: 'Sai. Sự kiện `error` chỉ kích hoạt khi kết nối gặp sự cố mạng, lỗi HTTP hoặc stream bị đóng bất thường.'
+          - id: D
+            answer: 'Chuyển sự kiện tới listener kiểu retry mặc định'
+            explanation: 'Sai. `EventSource` không có listener sự kiện mặc định tên `retry`; `retry:` là trường cấu hình thời gian chờ reconnect.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Để nhận sự kiện SSE có event: stock, cách nào phù hợp trong JavaScript?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gán onmessage để nhận riêng những event có tên stock'
+            explanation: 'Sai. `onmessage` chỉ lắng nghe các sự kiện có kiểu mặc định `message`, sẽ không nhận được các sự kiện có `event: stock`.'
+          - id: B
+            answer: "Đăng ký addEventListener('open', handler) trên EventSource"
+            explanation: 'Sai. Listener `open` chỉ chạy khi kết nối được mở, không nhận các sự kiện tùy chỉnh mang tên `stock`.'
+          - id: C
+            answer: 'Gán onerror để xử lý các event có tên stock'
+            explanation: 'Sai. `onerror` dùng để xử lý lỗi kết nối của `EventSource`, không phải kênh nhận các sự kiện nghiệp vụ.'
+          - id: D
+            answer: "Đăng ký addEventListener('stock', handler)"
+            explanation: 'Đúng. Với sự kiện đặt tên tùy chỉnh qua trường `event: stock`, client phải dùng `addEventListener("stock", handler)` trên đối tượng `EventSource` để bắt đúng sự kiện đó.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Trong EventSource, readyState bằng 1 biểu thị trạng thái nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'OPEN, kết nối đang tiếp nhận sự kiện'
+            explanation: 'Đúng. Trong hằng số của `EventSource`, `0` là `CONNECTING`, `1` là `OPEN` (kết nối đang mở và nhận sự kiện), và `2` là `CLOSED`.'
+          - id: B
+            answer: 'CONNECTING, đang bắt đầu hoặc kết nối lại'
+            explanation: 'Sai. Trạng thái `CONNECTING` tương ứng với giá trị `readyState === 0`, không phải `1`.'
+          - id: C
+            answer: 'CLOSED, đối tượng đã ngừng mở kết nối'
+            explanation: 'Sai. Trạng thái `CLOSED` tương ứng với giá trị `readyState === 2`.'
+          - id: D
+            answer: 'RETRYING, đã dùng hết số lần kết nối lại'
+            explanation: 'Sai. Đặc tả `EventSource` không định nghĩa hằng số trạng thái nào tên `RETRYING`.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Khi kết nối SSE gặp lỗi, event nào thường được thông báo cho JavaScript?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'EventSource phát sự kiện retry cho listener'
+            explanation: 'Sai. Không có sự kiện DOM tên `retry` được phát ra khi `EventSource` gặp lỗi.'
+          - id: B
+            answer: 'EventSource phát sự kiện error cho listener'
+            explanation: 'Đúng. Khi mất kết nối, lỗi mạng hoặc phản hồi không hợp lệ, `EventSource` kích hoạt sự kiện `error` (gọi `onerror` hoặc `addEventListener("error", ...)`).'
+          - id: C
+            answer: 'EventSource phát sự kiện timeout cho listener'
+            explanation: 'Sai. Chuẩn `EventSource` không phát sự kiện riêng tên `timeout`; lỗi hết thời gian chờ cũng được báo qua `error`.'
+          - id: D
+            answer: 'EventSource phát sự kiện disconnect cho listener'
+            explanation: 'Sai. Tên sự kiện chuẩn khi gặp sự cố hoặc ngắt kết nối bất thường trên `EventSource` là `error`, không phải `disconnect`.'
+        correctAnswerId: B
+      - index: 7
+        question: 'Để khôi phục các event bị mất sau reconnect, server cần làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gửi lại header Last-Event-ID trong response mới'
+            explanation: 'Sai. `Last-Event-ID` là request header do client gửi lên server để báo vị trí cuối đã nhận, không phải response header server trả về cho có lệ.'
+          - id: B
+            answer: 'Lưu event theo ID và phát tiếp từ vị trí cuối'
+            explanation: 'Đúng. Server cần lưu bộ đệm lịch sử hoặc truy vấn lại kho sự kiện theo thứ tự ID, đọc header `Last-Event-ID` khi client nối lại và phát bù các event phát sinh sau mốc đó.'
+          - id: C
+            answer: 'Tăng timeout của kết nối HTTP ban đầu ở server'
+            explanation: 'Sai. Tăng timeout chỉ làm kết nối mở lâu hơn chứ không khôi phục được dữ liệu đã mất khi mạng di động hoặc proxy ngắt kết nối đột ngột.'
+          - id: D
+            answer: 'Bật cache công khai cho mọi response SSE'
+            explanation: 'Sai. Luồng sự kiện SSE thời gian thực thường mang tính cá nhân hóa và liên tục cập nhật, không thể dùng public HTTP cache để phát lại chính xác từ `Last-Event-ID`.'
+        correctAnswerId: B
+      - index: 8
+        question: 'Vì sao trường id: tự nó chưa bảo đảm delivery exactly-once cho SSE?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'EventSource xóa mọi định danh ngay khi có reconnect'
+            explanation: 'Sai. Trái lại, `EventSource` giữ `lastEventId` và gửi lại qua header `Last-Event-ID` khi reconnect; vấn đề nằm ở độ tin cậy xử lý hai đầu.'
+          - id: B
+            answer: 'Browser luôn xử lý một ID trước khi cho server gửi tiếp'
+            explanation: 'Sai. Giao thức SSE không có cơ chế ACK từng sự kiện giữa browser và server; server có thể đã gửi event trên đường truyền khi client rớt mạng.'
+          - id: C
+            answer: 'Replay và chống trùng còn cần logic ở server/client'
+            explanation: 'Đúng. Khi mạng đứt đúng lúc dữ liệu đang truyền hoặc server phát lại theo `Last-Event-ID`, client có thể nhận thiếu (nếu server không lưu đủ lịch sử) hoặc nhận trùng, nên cần replay phía server và xử lý idempotent theo ID phía client.'
+          - id: D
+            answer: 'HTTP bảo đảm không có dữ liệu trùng khi nối lại'
+            explanation: 'Sai. Tầng HTTP không quản lý trạng thái đã tiêu thụ của từng sự kiện ở mức ứng dụng khi mở một kết nối GET mới.'
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Proxy, HTTP/1.1 vs HTTP/2 và Bảo mật kết nối SSE"
+    questions:
+      - index: 0
+        question: 'Khi không có sự kiện nghiệp vụ trong thời gian dài, server có thể làm gì để giữ kết nối SSE?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gửi request GET từ server về phía trình duyệt'
+            explanation: 'Sai. Server không thể tự khởi tạo HTTP GET tới trình duyệt đang đóng vai trò client sau NAT/tường lửa.'
+          - id: B
+            answer: 'Gửi dòng comment heartbeat và flush định kỳ'
+            explanation: 'Đúng. Gửi định kỳ một dòng comment (ví dụ `: keep-alive\\n\\n`) kèm flush tạo lưu lượng trên socket để proxy/load balancer không đóng kết nối do idle timeout mà vẫn không kích hoạt event listener.'
+          - id: C
+            answer: 'Đổi Content-Type của luồng sang application/json'
+            explanation: 'Sai. Đổi `Content-Type` làm hỏng định dạng `text/event-stream` của SSE và không giữ cho kết nối tránh bị idle timeout.'
+          - id: D
+            answer: 'Gửi mã HTTP 204 sau mỗi nhịp heartbeat'
+            explanation: 'Sai. Mã HTTP chỉ nằm ở status line đầu response và riêng mã `204 No Content` khiến `EventSource` dừng kết nối hẳn.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Để client nhận event ngay thay vì đợi cuối response, server nên làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Flush response ngay sau khi ghi mỗi event'
+            explanation: 'Đúng. Đẩy dữ liệu ra khỏi bộ đệm ứng dụng/servlet ngay sau mỗi event (`flush`) giúp các chunk SSE được truyền qua TCP xuống client tức thời thay vì bị kẹt trong buffer.'
+          - id: B
+            answer: 'Gom dữ liệu đến lúc kết nối HTTP đóng hẳn'
+            explanation: 'Sai. Chờ đến khi đóng kết nối mới gửi đi sẽ biến luồng sự kiện thời gian thực thành một response tải chậm thông thường.'
+          - id: C
+            answer: 'Đặt Content-Length cố định cho toàn bộ stream'
+            explanation: 'Sai. Độ dài của một luồng SSE kéo dài là chưa biết trước; SSE truyền dữ liệu theo dạng streaming (chunked encoding trên HTTP/1.1 hoặc DATA frames trên HTTP/2).'
+          - id: D
+            answer: 'Chỉ gửi event sau khi tích đủ một trang dữ liệu'
+            explanation: 'Sai. Chờ gom đủ kích thước một trang mới gửi làm tăng độ trễ và đi ngược lại mục tiêu cập nhật tức thời của SSE.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Khi proxy reverse tự gom nhiều chunk SSE, triệu chứng thường gặp là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Client tự đổi phương thức request thành HTTP POST'
+            explanation: 'Sai. Buffering ở reverse proxy chỉ trì hoãn việc đẩy byte response về client, không làm thay đổi HTTP method của `EventSource`.'
+          - id: B
+            answer: 'Client thấy sự kiện trễ và đến thành từng đợt'
+            explanation: 'Đúng. Khi proxy bật response buffering, các sự kiện nhỏ bị giữ lại cho đến khi đầy bộ đệm proxy rồi mới xả xuống một lượt, khiến client nhận dữ liệu bị trễ và dồn cục.'
+          - id: C
+            answer: 'Client nhận được mọi sự kiện trước khi server phát'
+            explanation: 'Sai. Proxy không thể tạo hoặc gửi trước dữ liệu mà server nguồn chưa phát sinh.'
+          - id: D
+            answer: 'Client tự thêm trường retry vào mỗi sự kiện'
+            explanation: 'Sai. Trường `retry:` do server ghi trong luồng event-stream, client không tự sửa nội dung stream.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Biện pháp nào thường dùng khi Nginx đang buffer response SSE?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tăng kích thước response body trước mỗi lần flush'
+            explanation: 'Sai. Phình to payload giả tạo vừa lãng phí băng thông vừa không giải quyết triệt để cơ chế buffering của proxy.'
+          - id: B
+            answer: 'Đặt Content-Type thành application/octet-stream'
+            explanation: 'Sai. Đổi `Content-Type` làm `EventSource` từ chối kết nối thay vì tắt buffering đúng chuẩn.'
+          - id: C
+            answer: 'Bật cache response động trên tất cả proxy trung gian'
+            explanation: 'Sai. Bật cache càng khiến proxy lưu giữ và làm sai lệch luồng sự kiện thời gian thực cho từng client.'
+          - id: D
+            answer: 'Tắt buffering cho stream trong cấu hình Nginx'
+            explanation: 'Đúng. Đặt `proxy_buffering off;` trong block location của Nginx (hoặc trả response header `X-Accel-Buffering: no` từ backend) buộc Nginx chuyển tiếp từng event ngay lập tức.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Khi idle timeout của proxy ngắn hơn thời gian không có event, nên xử lý thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gửi heartbeat định kỳ và cấu hình timeout hợp lý'
+            explanation: 'Đúng. Gửi comment heartbeat ở chu kỳ nhỏ hơn idle timeout của proxy kết hợp điều chỉnh `proxy_read_timeout` / idle timeout phù hợp giúp kết nối ổn định mà không ngắt liên tục.'
+          - id: B
+            answer: 'Giữ im luồng để trình duyệt tự chuyển sang HTTP POST'
+            explanation: 'Sai. Khi proxy đóng luồng do idle timeout, `EventSource` chỉ thử reconnect lại bằng GET chứ không chuyển sang POST.'
+          - id: C
+            answer: 'Tăng retry lên vài giờ để ngăn proxy đóng stream'
+            explanation: 'Sai. `retry:` chỉ quy định thời gian client đợi trước khi nối lại sau khi bị ngắt, hoàn toàn không ngăn proxy đóng kết nối đang rảnh và còn làm client mất cập nhật trong vài giờ.'
+          - id: D
+            answer: 'Đổi mọi event thành phản hồi HTTP 304 Not Modified'
+            explanation: 'Sai. Không thể trả mã `304` bên trong thân một kết nối SSE đang mở và `304` cũng không phải phản hồi hợp lệ để mở `EventSource`.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Trên HTTP/1.1, mở nhiều EventSource cùng origin có thể gặp vấn đề gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mọi EventSource tự động chia sẻ một response chung'
+            explanation: 'Sai. Trên HTTP/1.1, mỗi đối tượng `EventSource` mở một kết nối HTTP/TCP độc lập nếu không dùng cơ chế chia sẻ ở tầng ứng dụng (như SharedWorker).'
+          - id: B
+            answer: 'Chạm giới hạn kết nối đồng thời của trình duyệt'
+            explanation: 'Đúng. Trình duyệt thường giới hạn khoảng 6 kết nối TCP đồng thời trên mỗi domain/origin ở HTTP/1.1; mở nhiều tab hoặc nhiều `EventSource` có thể làm cạn kiệt pool và treo các request API khác.'
+          - id: C
+            answer: 'Trình duyệt bắt buộc đóng tất cả lời gọi GET khác'
+            explanation: 'Sai. Trình duyệt xếp hàng chờ các request khác khi hết slot kết nối chứ không tự hủy các lời gọi GET đang chạy hợp lệ.'
+          - id: D
+            answer: 'Mỗi EventSource phải dùng một cổng TCP công khai'
+            explanation: 'Sai. Tất cả các kết nối đều đi tới cùng một cổng đích của server (ví dụ 443) với cặp cổng nguồn khác nhau.'
+        correctAnswerId: B
+      - index: 6
+        question: 'HTTP/2 có thể cải thiện nhiều kết nối SSE nhờ cơ chế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thay các dòng data: bằng frame WebSocket nhị phân'
+            explanation: 'Sai. Trên HTTP/2, SSE vẫn giữ nguyên định dạng văn bản `text/event-stream`, không chuyển sang frame WebSocket.'
+          - id: B
+            answer: 'Buộc client nhận mọi event theo cùng một thứ tự'
+            explanation: 'Sai. Các stream HTTP/2 độc lập về logic và không nhằm ép thứ tự toàn cục giữa các nguồn sự kiện khác nhau.'
+          - id: C
+            answer: 'Đa kênh nhiều stream HTTP trên một kết nối TCP'
+            explanation: 'Đúng. HTTP/2 multiplexing cho phép nhiều luồng SSE và request API chạy song song qua nhiều stream trên cùng một kết nối TCP, tránh giới hạn 6 kết nối của HTTP/1.1 (thường nâng mặc định lên 100+ stream đồng thời).'
+          - id: D
+            answer: 'Loại bỏ toàn bộ giới hạn timeout ở tầng proxy'
+            explanation: 'Sai. Proxy và load balancer vẫn áp dụng idle timeout hoặc max stream age trên kết nối HTTP/2 nên vẫn cần heartbeat hợp lý.'
+        correctAnswerId: C
+      - index: 7
+        question: 'API EventSource gốc của trình duyệt có giới hạn nào với request header?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Không cung cấp tùy chọn đặt header tùy ý trực tiếp'
+            explanation: 'Đúng. Constructor `new EventSource(url, eventSourceInitDict)` chỉ hỗ trợ tùy chọn `withCredentials`, không có tham số `headers` để gắn trực tiếp `Authorization: Bearer ...`.'
+          - id: B
+            answer: 'Luôn cho phép gắn Authorization khi tạo EventSource'
+            explanation: 'Sai. API `EventSource` chuẩn của trình duyệt không nhận cấu hình custom headers; muốn gửi `Authorization` header từ JS thường phải dùng `fetch` streaming hoặc polyfill.'
+          - id: C
+            answer: 'Tự động gửi bearer token nằm trong localStorage'
+            explanation: 'Sai. Trình duyệt không bao giờ tự đọc `localStorage` để đính kèm token vào request HTTP của `EventSource`.'
+          - id: D
+            answer: 'Cho phép mọi header CORS mà không cần preflight'
+            explanation: 'Sai. `EventSource` tuân theo cơ chế CORS bình thường và bản thân nó cũng không cho phép gắn custom request headers.'
+        correctAnswerId: A
+      - index: 8
+        question: 'Khi dùng cookie với SSE cross-origin, cấu hình trình duyệt nào liên quan?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi tạo EventSource với mode: 'no-cors'"
+            explanation: 'Sai. `EventSourceInit` không có thuộc tính `mode` giống `fetch()`.'
+          - id: B
+            answer: 'Khởi tạo EventSource với headers: {Cookie: ...}'
+            explanation: 'Sai. `EventSource` không hỗ trợ tùy chọn `headers` và `Cookie` cũng là forbidden header name mà JavaScript trình duyệt không được phép gán thủ công.'
+          - id: C
+            answer: 'Khởi tạo EventSource với withCredentials: true'
+            explanation: 'Đúng. Truyền `{ withCredentials: true }` cho `new EventSource(url, { withCredentials: true })` yêu cầu trình duyệt gửi kèm cookie/credentials khi mở SSE tới origin khác.'
+          - id: D
+            answer: "Khởi tạo EventSource với method: 'POST'"
+            explanation: 'Sai. `EventSourceInit` không hỗ trợ tham số `method` và SSE gốc luôn dùng GET.'
+        correctAnswerId: C
+      - index: 9
+        question: 'Với SSE cross-origin có credentials, server cần trả header nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Wildcard origin cùng Access-Control-Allow-Credentials: true'
+            explanation: 'Sai. Chuẩn CORS cấm kết hợp `Access-Control-Allow-Origin: *` với `Access-Control-Allow-Credentials: true`; trình duyệt sẽ chặn phản hồi này.'
+          - id: B
+            answer: 'Access-Control-Allow-Origin: * rồi bỏ xác minh credential'
+            explanation: 'Sai. Khi client gửi yêu cầu kèm `withCredentials: true`, trình duyệt từ chối `Access-Control-Allow-Origin: *` và việc bỏ xác minh sẽ làm lộ dữ liệu nhạy cảm.'
+          - id: C
+            answer: 'Origin cụ thể và Access-Control-Allow-Credentials: true'
+            explanation: 'Đúng. Server phải phản hồi `Access-Control-Allow-Origin` bằng đúng origin cụ thể của client (không dùng `*`) kèm `Access-Control-Allow-Credentials: true`.'
+          - id: D
+            answer: 'Chỉ Access-Control-Allow-Headers mà không cần origin'
+            explanation: 'Sai. Thiếu `Access-Control-Allow-Origin` hợp lệ thì trình duyệt sẽ chặn hoàn toàn kết nối SSE cross-origin.'
+        correctAnswerId: C
+      - index: 10
+        question: 'Vì sao không nên đặt access token dài hạn trong query của URL SSE?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Query string bị trình duyệt tự động đổi sang HTTP body'
+            explanation: 'Sai. Request GET của `EventSource` giữ nguyên query parameter trên URL và không chuyển sang HTTP body.'
+          - id: B
+            answer: 'EventSource không hỗ trợ bất kỳ query parameter nào'
+            explanation: 'Sai. `EventSource` hoàn toàn chấp nhận URL có query parameter về mặt kỹ thuật, nhưng việc đưa token dài hạn vào URL lại rất rủi ro về bảo mật.'
+          - id: C
+            answer: 'Proxy bắt buộc xóa tất cả query parameter trước khi gọi'
+            explanation: 'Sai. Proxy thường giữ nguyên và thậm chí ghi log cả query string thay vì tự động xóa chúng.'
+          - id: D
+            answer: 'URL có thể lọt vào log, lịch sử hoặc hệ thống giám sát'
+            explanation: 'Đúng. Query string trong URL thường được lưu dạng văn bản thuần trong access log của Nginx/proxy, lịch sử trình duyệt, công cụ APM và header `Referer`, dễ làm lộ token dài hạn.'
+        correctAnswerId: D
+      - index: 11
+        question: 'Khi client đăng ký stream cho dữ liệu của một tài khoản, server cần kiểm tra điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tên sự kiện đã khai báo trong JavaScript client'
+            explanation: 'Sai. Tên sự kiện phía client không có giá trị chứng minh danh tính hay quyền sở hữu tài nguyên.'
+          - id: B
+            answer: 'Kích thước dòng data: cuối cùng client đã nhận'
+            explanation: 'Sai. Kích thước payload cũ không liên quan đến xác thực hay phân quyền truy cập dữ liệu tài khoản.'
+          - id: C
+            answer: 'Phiên bản HTTP mà trình duyệt dùng để mở stream'
+            explanation: 'Sai. Phiên bản HTTP/1.1 hay HTTP/2 chỉ thuộc lớp truyền tải, không đảm bảo người gọi được phép xem dữ liệu của tài khoản mục tiêu.'
+          - id: D
+            answer: 'Xác thực và kiểm tra quyền truy cập dữ liệu của tài khoản'
+            explanation: 'Đúng. Server phải xác thực danh tính người dùng (qua session cookie hoặc token an toàn) và kiểm tra authorization theo tài khoản/tenant trước khi mở stream hoặc phát lại event theo `Last-Event-ID`.'
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Triển khai Spring MVC SseEmitter, WebFlux và Backpressure"
+    questions:
+      - index: 0
+        question: 'Trong Spring MVC, kiểu nào thường đại diện một phản hồi SSE kéo dài?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'ResponseEntity<String> để trả toàn bộ body cùng lúc'
+            explanation: 'Sai. `ResponseEntity<String>` đóng gói một chuỗi hoàn chỉnh và đóng kết nối sau khi trả về, không phát từng sự kiện theo thời gian.'
+          - id: B
+            answer: 'DeferredResult<Integer> để giữ một mã trạng thái'
+            explanation: 'Sai. `DeferredResult` chỉ dùng để trả về một kết quả đơn bất đồng bộ một lần duy nhất chứ không đẩy nhiều event liên tiếp.'
+          - id: C
+            answer: 'SseEmitter để phát event qua HTTP bất đồng bộ'
+            explanation: 'Đúng. `SseEmitter` kế thừa `ResponseBodyEmitter` trong Spring MVC, cho phép giữ kết nối mở bất đồng bộ và gọi `send(...)` nhiều lần để đẩy event `text/event-stream` về client.'
+          - id: D
+            answer: 'HttpSession để ghi các event mới vào cookie'
+            explanation: 'Sai. `HttpSession` quản lý phiên người dùng phía server, không phải kiểu trả về cho luồng SSE.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Với Spring MVC SseEmitter, cách nào gửi event có id và tên riêng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng complete() rồi trả response body cho từng event'
+            explanation: 'Sai. Gọi `complete()` sẽ kết thúc và đóng hoàn toàn luồng phản hồi `SseEmitter`, không thể gửi thêm event sau đó.'
+          - id: B
+            answer: 'Gọi send(SseEmitter.event().id(...).name(...).data(...))'
+            explanation: 'Đúng. `SseEmitter.event()` tạo `SseEventBuilder` cho phép thiết lập đầy đủ `.id(...)`, `.name(...)`, `.reconnectTime(...)` và `.data(...)` trước khi truyền vào `emitter.send(...)`.'
+          - id: C
+            answer: 'Dùng setStatus(...) để ghi id vào HTTP status code'
+            explanation: 'Sai. HTTP status code chỉ là một số nguyên ở đầu phản hồi (như 200), không chứa định danh từng sự kiện SSE.'
+          - id: D
+            answer: 'Dùng onCompletion(...) để phát payload ra event-stream'
+            explanation: 'Sai. `onCompletion(...)` chỉ dùng để đăng ký callback dọn dẹp sau khi `SseEmitter` đã hoàn tất, không dùng để gửi event.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Callback onCompletion của SseEmitter nên thường được dùng để làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tự thêm id: vào mọi event còn trong hàng đợi'
+            explanation: 'Sai. `onCompletion` chỉ chạy sau khi request bất đồng bộ đã kết thúc, lúc đó không còn gửi thêm event được nữa.'
+          - id: B
+            answer: 'Tự đổi phương thức HTTP request từ GET sang POST'
+            explanation: 'Sai. Không thể thay đổi HTTP method của request ban đầu bên trong callback kết thúc stream.'
+          - id: C
+            answer: 'Dọn tài nguyên đăng ký sau khi stream kết thúc'
+            explanation: 'Đúng. Đăng ký logic xóa `SseEmitter` khỏi registry/map theo dõi, hủy subscription nội bộ hoặc đóng tài nguyên trong `onCompletion` giúp tránh rò rỉ bộ nhớ khi kết nối kết thúc.'
+          - id: D
+            answer: 'Gửi lại tất cả sự kiện đã phát đến client'
+            explanation: 'Sai. Khi `onCompletion` kích hoạt thì stream đã đóng, việc gọi `send()` lúc này không thể gửi dữ liệu tới client.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Nếu SseEmitter hết thời gian chờ, xử lý nào phù hợp phía server?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Theo dõi onTimeout để dọn tài nguyên của stream'
+            explanation: 'Đúng. Cần đăng ký `onTimeout(...)` (cùng `onError` và `onCompletion`) để gỡ `SseEmitter` khỏi danh sách đang hoạt động và gọi `complete()` dọn tài nguyên khi vượt quá thời gian cấu hình.'
+          - id: B
+            answer: 'Chỉ tăng kích thước buffer mà không ghi nhận timeout'
+            explanation: 'Sai. Tăng kích thước buffer không ngăn timeout xảy ra và khiến `SseEmitter` bị bỏ rơi mà không được dọn khỏi registry.'
+          - id: C
+            answer: 'Gọi send() vô hạn để giữ connection dù đã lỗi'
+            explanation: 'Sai. Tiếp tục gọi `send()` trên emitter đã timeout hoặc ngắt kết nối sẽ gây lỗi `IllegalStateException` hoặc `IOException` và rò rỉ tài nguyên.'
+          - id: D
+            answer: 'Đợi client gửi event kết thúc qua cùng response SSE'
+            explanation: 'Sai. SSE là giao tiếp một chiều từ server đến client nên client không thể gửi event ngược lên qua kênh response đó.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Với Spring WebFlux, kiểu trả về nào phù hợp cho endpoint SSE?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mono<List<T>> để giữ đến khi đủ mọi sự kiện'
+            explanation: 'Sai. `Mono<List<T>>` chỉ phát một phần tử duy nhất là cả danh sách sau khi kết thúc, không phát từng event liên tục dạng stream.'
+          - id: B
+            answer: 'Flux<ServerSentEvent<T>> để phát các event dần'
+            explanation: 'Đúng. `Flux<ServerSentEvent<T>>` biểu diễn luồng phản ứng 0..N phần tử, cho phép WebFlux tuần tự hóa từng `ServerSentEvent` kèm `id`, `event`, `retry`, `data` ngay khi có dữ liệu.'
+          - id: C
+            answer: 'ResponseEntity<byte[]> để chứa toàn bộ stream'
+            explanation: 'Sai. `ResponseEntity<byte[]>` giữ mảng byte tĩnh cố định trong bộ nhớ thay vì đẩy dữ liệu bất đồng bộ theo luồng vô hạn.'
+          - id: D
+            answer: 'CompletableFuture<T> để trả một kết quả cuối'
+            explanation: 'Sai. `CompletableFuture<T>` chỉ hoàn tất với một giá trị đơn lẻ, không phù hợp cho luồng nhiều sự kiện SSE.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Trong Spring WebFlux, ServerSentEvent.builder hỗ trợ đặt gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Số cổng TCP cố định cho mọi EventSource đang mở'
+            explanation: 'Sai. `ServerSentEvent.builder()` xây dựng đối tượng sự kiện SSE ở tầng ứng dụng, không cấu hình cổng TCP.'
+          - id: B
+            answer: 'Dữ liệu cookie xác thực cho mọi trình duyệt'
+            explanation: 'Sai. Cookie được đặt qua HTTP header `Set-Cookie`, không phải thành phần của `ServerSentEvent.builder()`.'
+          - id: C
+            answer: 'Các trường id, event và data của một SSE event'
+            explanation: 'Đúng. `ServerSentEvent.<T>builder()` cung cấp các phương thức `.id(...)`, `.event(...)`, `.retry(...)`, `.comment(...)` và `.data(...)` để tạo đúng cấu trúc khối SSE.'
+          - id: D
+            answer: 'Chính sách cache của load balancer cho mỗi request'
+            explanation: 'Sai. Chính sách cache HTTP được điều khiển qua header như `Cache-Control`, không đặt qua `ServerSentEvent.builder()`.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Backpressure giữa browser EventSource và server SSE cần hiểu thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'EventSource luôn gửi request(1) trước mỗi event'
+            explanation: 'Sai. `EventSource` chạy trên HTTP thuần chứ không triển khai Reactive Streams; nó không gửi tín hiệu `request(n)` lên server.'
+          - id: B
+            answer: 'Giao thức SSE có frame ACK riêng cho mỗi message'
+            explanation: 'Sai. Chuẩn SSE không có gói ACK ở mức ứng dụng cho từng sự kiện như các giao thức message broker.'
+          - id: C
+            answer: 'Server luôn nhận tín hiệu tốc độ xử lý JavaScript'
+            explanation: 'Sai. Server không biết trực tiếp tốc độ chạy hàm callback JavaScript trên trình duyệt; nó chỉ gián tiếp cảm nhận qua bộ đệm TCP bị đầy khi socket không đọc kịp.'
+          - id: D
+            answer: 'EventSource không có tín hiệu yêu cầu mỗi event'
+            explanation: 'Đúng. Ở tầng ứng dụng SSE không có cơ chế pull-based demand từng event từ `EventSource`, nên khi client đọc chậm, áp lực chỉ phản hồi gián tiếp qua TCP flow control và hàng đợi ghi phía server.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Dùng WebFlux với publisher phản ứng có lợi gì cho quản lý tải?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Điều tiết nguồn phát trong pipeline có backpressure'
+            explanation: 'Đúng. Với pipeline Reactive Streams (`Flux`), server có thể dùng các toán tử backpressure (`onBackpressureBuffer`, `onBackpressureDrop`, `onBackpressureLatest`) và non-blocking I/O để bảo vệ bộ nhớ khi tốc độ phát vượt tốc độ ghi ra socket.'
+          - id: B
+            answer: 'Tự bảo đảm trình duyệt đọc kịp dù mạng đã chậm'
+            explanation: 'Sai. WebFlux không thể làm đường truyền mạng của người dùng nhanh lên; nó chỉ giúp server xử lý và giới hạn áp lực tải an toàn hơn khi mạng chậm.'
+          - id: C
+            answer: 'Tự lưu vĩnh viễn event dù không có storage bên ngoài'
+            explanation: 'Sai. Publisher phản ứng xử lý luồng sự kiện trong bộ nhớ khi chạy, không tự động trở thành hệ thống lưu trữ bền vững lâu dài.'
+          - id: D
+            answer: 'Tự chuyển SSE thành kết nối song công WebSocket'
+            explanation: 'Sai. Endpoint WebFlux trả về `text/event-stream` vẫn chạy đúng giao thức SSE một chiều qua HTTP.'
+        correctAnswerId: A
+      - index: 8
+        question: 'Khi một client SSE đọc chậm kéo dài, server nên ưu tiên biện pháp nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tăng queue vô hạn để không bao giờ mất sự kiện'
+            explanation: 'Sai. Hàng đợi không giới hạn cho một client đọc chậm sẽ tích tụ dữ liệu đến khi gây tràn bộ nhớ (`OutOfMemoryError`) và kéo sập cả server ảnh hưởng mọi client khác.'
+          - id: B
+            answer: 'Giới hạn queue mỗi client và ngắt khi quá tải'
+            explanation: 'Đúng. Đặt giới hạn kích thước buffer/queue cho từng kết nối (hoặc chính sách drop/coalesce sự kiện cũ nếu nghiệp vụ cho phép) và chủ động đóng kết nối đọc quá chậm giúp cô lập lỗi, để client tự reconnect và lấy lại từ `Last-Event-ID`.'
+          - id: C
+            answer: 'Gửi event càng nhanh càng tốt bất kể buffer đã đầy'
+            explanation: 'Sai. Cố đẩy tiếp khi buffer đã đầy chỉ làm phình bộ nhớ hoặc gây lỗi ghi hàng loạt.'
+          - id: D
+            answer: 'Bỏ các kiểm tra quyền trên kết nối đang chậm'
+            explanation: 'Sai. Việc bỏ kiểm tra phân quyền gây lỗ hổng bảo mật nghiêm trọng và không giải quyết vấn đề tắc nghẽn bộ đệm.'
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Mở rộng kết nối, Khôi phục đa instance và Kiểm thử SSE"
+    questions:
+      - index: 0
+        question: 'Khi hàng nghìn client mất mạng rồi cùng reconnect, điều gì giúp giảm quá tải?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Buộc mọi client reconnect đồng loạt cùng thời điểm'
+            explanation: 'Sai. Nếu mọi client kết nối lại cùng lúc sẽ tạo cơn bão thundering herd làm quá tải CPU, kết nối TLS và cơ sở dữ liệu phát lại.'
+          - id: B
+            answer: 'Sao chép mọi event sang từng server bằng thread riêng'
+            explanation: 'Sai. Tạo thread riêng cho từng event làm cạn kiệt tài nguyên xử lý khi lượng kết nối tăng đột biến.'
+          - id: C
+            answer: 'Vô hiệu hóa giới hạn kết nối ở tất cả backend'
+            explanation: 'Sai. Bỏ hoàn toàn connection limit và rate limit khiến backend bị sập dây chuyền dưới lưu lượng reconnect khổng lồ.'
+          - id: D
+            answer: 'Giới hạn tải và phân tán các lần reconnect'
+            explanation: 'Đúng. Kết hợp điều chỉnh `retry` kèm jitter/backoff (khi dùng wrapper hoặc phân nhóm `retry:` theo client), rate limiting và giới hạn kết nối đồng thời giúp làm phẳng đỉnh tải reconnect.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Trong triển khai SSE đa instance, broker pub/sub thường đóng vai trò nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lưu cookie của tất cả trình duyệt trong HTTP response'
+            explanation: 'Sai. Cookie do trình duyệt lưu và gửi qua HTTP header, không phải chức năng của pub/sub broker giữa các instance backend.'
+          - id: B
+            answer: 'Thay thế xác thực cho mọi client của từng instance'
+            explanation: 'Sai. Việc xác thực và phân quyền kết nối HTTP vẫn do tầng gateway hoặc các instance ứng dụng thực hiện.'
+          - id: C
+            answer: 'Phân phối event tới các instance đang giữ client'
+            explanation: 'Đúng. Khi nhiều instance chạy sau load balancer, broker pub/sub (như Redis Pub/Sub, Kafka hoặc NATS) phát tán sự kiện mới tới tất cả instance để instance nào đang giữ kết nối SSE của client mục tiêu sẽ đẩy xuống cho client đó.'
+          - id: D
+            answer: 'Tự tăng số stream HTTP/2 mà browser hỗ trợ'
+            explanation: 'Sai. Giới hạn stream HTTP/2 được thương lượng giữa client và edge proxy/server qua khung `SETTINGS`, không do broker pub/sub nội bộ quyết định.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Tại sao chỉ sử dụng sticky session thường chưa đủ cho khôi phục SSE?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Sticky session luôn đảm bảo mất dữ liệu bằng không'
+            explanation: 'Sai. Sticky session chỉ cố gắng định tuyến lại về cùng node cũ; nếu kết nối đứt hoặc node đó restart thì các event phát trong lúc mất mạng vẫn có thể mất nếu không có lưu trữ replay.'
+          - id: B
+            answer: 'Sticky session tự ghi Last-Event-ID vào database'
+            explanation: 'Sai. Sticky session ở load balancer chỉ định tuyến gói tin dựa trên cookie/IP, không tự đọc hay lưu lịch sử `Last-Event-ID` vào CSDL.'
+          - id: C
+            answer: 'Cần nguồn replay chung nếu client đổi sang node khác'
+            explanation: 'Đúng. Khi instance cũ khởi động lại, scale-in hoặc mất sticky session, client reconnect kèm `Last-Event-ID` sẽ rơi vào instance khác; hệ thống cần kho lưu trữ event dùng chung (Redis Streams, Kafka hoặc DB) để instance mới phát bù chính xác.'
+          - id: D
+            answer: 'Sticky session thay cơ chế xác nhận ACK của SSE'
+            explanation: 'Sai. Sticky session là kỹ thuật định tuyến ở load balancer, không liên quan đến cơ chế xác nhận thông điệp.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Khi dùng load balancer cho SSE, cấu hình nào cần chú ý?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Timeout và buffering phù hợp cho response dài hạn'
+            explanation: 'Đúng. Load balancer và ingress mặc định thường có idle/read timeout ngắn (ví dụ 60 giây) và bật response buffering; cần tăng timeout (kết hợp heartbeat) và tắt buffering để SSE chạy ổn định.'
+          - id: B
+            answer: 'Chỉ phân phối request khi response đã kết thúc'
+            explanation: 'Sai. Một kết nối SSE được thiết kế giữ mở lâu dài; không thể chờ response kết thúc mới xử lý hay chuyển tiếp.'
+          - id: C
+            answer: 'Đặt cache công khai trên mọi stream theo user'
+            explanation: 'Sai. Bật public cache cho stream riêng tư của user vừa gây rò rỉ dữ liệu người dùng khác vừa phá vỡ tính thời gian thực.'
+          - id: D
+            answer: 'Chặn tất cả request GET để tránh chiếm kết nối'
+            explanation: 'Sai. `EventSource` dùng HTTP GET để mở luồng SSE, nên chặn GET sẽ làm dịch vụ SSE hoàn toàn không hoạt động.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Integration test cho SSE reconnect nên xác minh kịch bản nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ngắt stream rồi kiểm tra replay với Last-Event-ID'
+            explanation: 'Đúng. Kiểm thử tích hợp cần mô phỏng kết nối bị ngắt giữa chừng khi có event mới phát sinh, sau đó mở lại request kèm header `Last-Event-ID` và xác nhận chỉ các event thiếu sau mốc đó được phát bù đúng thứ tự.'
+          - id: B
+            answer: 'Kiểm tra mã HTTP 200 rồi đóng ngay response ban đầu'
+            explanation: 'Sai. Chỉ kiểm tra HTTP 200 lúc khởi tạo không xác minh được quá trình phát liên tiếp event, định dạng khối SSE hay cơ chế khôi phục khi mất kết nối.'
+          - id: C
+            answer: 'Kiểm tra header Content-Type mà bỏ qua nội dung event'
+            explanation: 'Sai. Đúng `Content-Type: text/event-stream` chỉ là điều kiện cần ban đầu, không chứng minh được logic phát và replay sự kiện hoạt động đúng.'
+          - id: D
+            answer: 'Kiểm tra startup log của server trước khi mở EventSource'
+            explanation: 'Sai. Startup log chỉ cho biết ứng dụng đã khởi động, không kiểm chứng được hành vi runtime của endpoint SSE khi reconnect.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Để phát hiện rò rỉ tài nguyên SSE khi client rời trang, test nên kiểm tra gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Số event phát ra luôn bằng số lần client mở trang'
+            explanation: 'Sai. Số lượng event nghiệp vụ phát ra phụ thuộc vào dữ liệu phát sinh chứ không đo lường số subscriber còn bị giữ lại trong bộ nhớ.'
+          - id: B
+            answer: 'Mọi event cũ phải nằm mãi trong bộ nhớ của instance'
+            explanation: 'Sai. Giữ vĩnh viễn mọi event cũ trong RAM của từng instance là nguyên nhân gây tràn bộ nhớ chứ không phải hành vi đúng.'
+          - id: C
+            answer: 'Mọi client luôn giữ một socket đến khi server restart'
+            explanation: 'Sai. Khi client đóng tab hoặc rời trang, kết nối socket và emitter/subscription tương ứng phải được giải phóng ngay chứ không giữ tới khi server khởi động lại.'
+          - id: D
+            answer: 'Subscription và tài nguyên được dọn sau disconnect'
+            explanation: 'Đúng. Bài test cần đóng/hủy kết nối từ phía client (ví dụ hủy `Flux` hoặc đóng TCP socket) rồi xác nhận callback dọn dẹp (`doFinally`/`onCancel` hoặc `onCompletion`/`onError`) chạy và số lượng emitter/subscription đang giữ giảm về đúng mức kỳ vọng.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Khi server muốn EventSource ngừng tự reconnect, HTTP status nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '200 OK để báo client ngừng kết nối lại'
+            explanation: 'Sai. Khi nhận HTTP `200 OK` với `text/event-stream`, nếu luồng kết thúc sau đó thì trình duyệt coi như đứt kết nối tạm thời và vẫn tự động reconnect.'
+          - id: B
+            answer: '204 No Content để báo client ngừng kết nối lại'
+            explanation: 'Đúng. Theo đặc tả HTML Living Standard cho `EventSource`, phản hồi HTTP `204 No Content` báo hiệu cho trình duyệt dừng cơ chế tự động reconnect và chuyển sang trạng thái `CLOSED`.'
+          - id: C
+            answer: '202 Accepted để báo client ngừng kết nối lại'
+            explanation: 'Sai. `202 Accepted` không phải mã `204` nên không kích hoạt quy tắc dừng reconnect chuẩn của `EventSource`.'
+          - id: D
+            answer: '304 Not Modified để báo client ngừng kết nối lại'
+            explanation: 'Sai. `304 Not Modified` là mã phản hồi cache HTTP, không phải tín hiệu chuẩn để đóng vĩnh viễn vòng lặp kết nối lại của `EventSource`.'
+        correctAnswerId: B

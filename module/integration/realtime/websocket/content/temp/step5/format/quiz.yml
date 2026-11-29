@@ -1,0 +1,1447 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổng quan WebSocket, Handshake HTTP/1.1 và Bảo mật Giao thức"
+    questions:
+      - index: 0
+        question: "Khi nào WebSocket phù hợp hơn việc liên tục gửi HTTP polling?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi cả client và server cần gửi dữ liệu thường xuyên"
+            explanation: "Đúng vì WebSocket duy trì kết nối song công toàn phần (full-duplex) lâu dài với chi phí tiêu đề rất nhỏ, tối ưu cho trao đổi hai chiều liên tục so với việc liên tục mở/gửi header HTTP polling."
+          - id: B
+            answer: "Khi ứng dụng đồng bộ dữ liệu bằng các lô lớn"
+            explanation: "Sai vì đồng bộ dữ liệu theo lô lớn định kỳ phù hợp hơn với batch API hoặc truyền tải tệp qua HTTP/queue thay vì kênh thời gian thực WebSocket."
+          - id: C
+            answer: "Khi client chỉ cần đọc dữ liệu một lần theo yêu cầu"
+            explanation: "Sai vì đọc dữ liệu một lần theo yêu cầu nên dùng HTTP `GET` đơn giản (tận dụng cache HTTP) thay vì tốn chi phí giữ kết nối WebSocket."
+          - id: D
+            answer: "Khi server gửi kết quả định kỳ theo từng lần polling"
+            explanation: "Sai vì hành vi chờ client hỏi định kỳ rồi trả lời là bản chất của HTTP polling, không tận dụng ưu thế đẩy tức thời của WebSocket."
+        correctAnswerId: A
+      - index: 1
+        question: "WebSocket hỗ trợ kiểu trao đổi dữ liệu nào sau khi kết nối được mở?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client gửi yêu cầu rồi server trả một response"
+            explanation: "Sai vì mô hình một request đổi một response là giao tiếp request-response chuẩn của HTTP chứ không phải full-duplex của WebSocket."
+          - id: B
+            answer: "Mỗi message đi qua một request HTTP độc lập"
+            explanation: "Sai vì sau handshake nâng cấp thành công, các message WebSocket được truyền dưới dạng frame trên cùng kết nối TCP hiện tại chứ không tạo request HTTP mới."
+          - id: C
+            answer: "Hai phía gửi message trên cùng kết nối"
+            explanation: "Đúng vì WebSocket là giao thức song công toàn phần (full-duplex), cho phép cả client và server chủ động gửi thông điệp độc lập bất cứ lúc nào trên cùng kết nối."
+          - id: D
+            answer: "Server phát dữ liệu nhưng client chỉ được nhận"
+            explanation: "Sai vì truyền một chiều từ server xuống client là đặc điểm của Server-Sent Events (SSE), trong khi WebSocket hỗ trợ cả hai chiều."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong handshake WebSocket dùng HTTP/1.1, client thường yêu cầu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nâng cấp HTTP lên giao thức WebSocket"
+            explanation: "Đúng vì mở đầu WebSocket trên HTTP/1.1 là một `GET` request mang header `Connection: Upgrade` và `Upgrade: websocket` để chuyển đổi giao thức trên kết nối TCP."
+          - id: B
+            answer: "Giữ nguyên HTTP và chuyển sang long polling"
+            explanation: "Sai vì long polling vẫn sử dụng chu kỳ request/response HTTP thuần túy, không thực hiện nâng cấp giao thức sang WebSocket."
+          - id: C
+            answer: "Chuyển dữ liệu sang một HTTP response theo lô"
+            explanation: "Sai vì handshake nhằm thiết lập kênh truyền hai chiều liên tục chứ không yêu cầu trả dữ liệu theo lô."
+          - id: D
+            answer: "Gửi yêu cầu CONNECT tới broker ở lớp ứng dụng"
+            explanation: "Sai vì frame `CONNECT` của STOMP chỉ được gửi sau khi kết nối WebSocket đã mở thành công, không phải nội dung của HTTP Upgrade handshake."
+        correctAnswerId: A
+      - index: 3
+        question: "Mã trạng thái nào thể hiện HTTP/1.1 WebSocket Upgrade thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "202 Accepted cho một yêu cầu xử lý nền"
+            explanation: "Sai vì `202 Accepted` báo tiếp nhận tác vụ bất đồng bộ HTTP, không chấp nhận nâng cấp sang giao thức WebSocket."
+          - id: B
+            answer: "200 OK cho một phản hồi HTTP thông thường"
+            explanation: "Sai vì `200 OK` giữ kết nối ở giao thức HTTP thông thường nên quá trình nâng cấp WebSocket sẽ thất bại."
+          - id: C
+            answer: "204 No Content cho một yêu cầu không có body"
+            explanation: "Sai vì `204 No Content` là mã phản hồi HTTP hoàn tất không nội dung, không chuyển đổi giao thức."
+          - id: D
+            answer: "101 Switching Protocols cho yêu cầu nâng cấp"
+            explanation: "Đúng vì theo RFC 6455, server đồng ý chuyển kết nối TCP từ HTTP/1.1 sang WebSocket bằng phản hồi `101 Switching Protocols`."
+        correctAnswerId: D
+      - index: 4
+        question: "Header Sec-WebSocket-Accept trong phản hồi handshake có mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác nhận server đã xử lý khóa handshake hợp lệ"
+            explanation: "Đúng vì server lấy `Sec-WebSocket-Key` từ client ghép với GUID chuẩn của RFC 6455 rồi băm SHA-1 và mã hóa Base64 để trả về `Sec-WebSocket-Accept`, chứng minh server thực sự hiểu giao thức WebSocket."
+          - id: B
+            answer: "Khai báo thời gian hết hạn của kết nối WebSocket"
+            explanation: "Sai vì giao thức WebSocket không quy định thời hạn sống của phiên thông qua header `Sec-WebSocket-Accept`."
+          - id: C
+            answer: "Xác nhận danh tính người dùng đang đăng nhập"
+            explanation: "Sai vì `Sec-WebSocket-Accept` được tính thuần túy từ `Sec-WebSocket-Key` ngẫu nhiên của trình duyệt, không chứa thông tin xác thực người dùng."
+          - id: D
+            answer: "Chỉ ra phiên bản nén message đã được chọn"
+            explanation: "Sai vì việc thương lượng tiện ích nén frame được thực hiện qua header `Sec-WebSocket-Extensions`, không phải `Sec-WebSocket-Accept`."
+        correctAnswerId: A
+      - index: 5
+        question: "Sự khác nhau cốt lõi giữa ws và wss là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "wss bảo vệ kết nối WebSocket bằng TLS"
+            explanation: "Đúng vì `wss://` (WebSocket Secure) chạy toàn bộ phiên handshake và các WebSocket frame bên trên tầng mã hóa TLS, tương tự `https://`."
+          - id: B
+            answer: "ws dùng TLS còn wss dùng mã hóa trong payload"
+            explanation: "Sai vì `ws://` truyền dữ liệu dạng bản rõ trên TCP thuần không qua TLS, còn `wss://` bọc cả kết nối bằng TLS."
+          - id: C
+            answer: "wss bổ sung cơ chế phát lại message bị mất"
+            explanation: "Sai vì `wss://` chỉ cung cấp bảo mật đường truyền bằng TLS, không bổ sung cơ chế replay hay lưu trữ message ở tầng ứng dụng."
+          - id: D
+            answer: "ws cho gửi hai chiều còn wss chỉ cho nhận"
+            explanation: "Sai vì cả `ws` và `wss` đều hỗ trợ giao tiếp hai chiều full-duplex giống hệt nhau."
+        correctAnswerId: A
+      - index: 6
+        question: "Sec-WebSocket-Protocol được dùng trong handshake nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thương lượng timeout của TCP keepalive"
+            explanation: "Sai vì tham số TCP keepalive là cấu hình tầng giao vận của hệ điều hành/socket chứ không thương lượng qua `Sec-WebSocket-Protocol`."
+          - id: B
+            answer: "Thương lượng thuật toán nén WebSocket frame"
+            explanation: "Sai vì thương lượng nén frame sử dụng header `Sec-WebSocket-Extensions` (ví dụ `permessage-deflate`)."
+          - id: C
+            answer: "Thương lượng subprotocol ở tầng ứng dụng"
+            explanation: "Đúng vì client gửi danh sách các giao thức con mong muốn (ví dụ `v12.stomp`, `graphql-ws`) qua `Sec-WebSocket-Protocol` để server chọn một giao thức thống nhất."
+          - id: D
+            answer: "Thương lượng cipher suite cho phiên TLS"
+            explanation: "Sai vì việc chọn cipher suite diễn ra trong quá trình TLS handshake trước khi gửi HTTP Upgrade request."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi nào nên chọn Server-Sent Events thay vì WebSocket?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi ứng dụng cần trao đổi binary frame hai chiều"
+            explanation: "Sai vì SSE chỉ truyền văn bản UTF-8 một chiều từ server xuống client, không hỗ trợ binary frame hay gửi ngược lên trên cùng kênh."
+          - id: B
+            answer: "Khi client chỉ nhận luồng cập nhật từ server"
+            explanation: "Đúng vì nếu chỉ cần server đẩy dữ liệu text/JSON một chiều (như bảng tin, thông báo, tiến trình), SSE đơn giản hơn, chạy trên HTTP chuẩn và trình duyệt tự động hỗ trợ reconnect."
+          - id: C
+            answer: "Khi client cần phát message tới nhiều room"
+            explanation: "Sai vì việc client thường xuyên gửi thông điệp tương tác hai chiều phù hợp hơn với WebSocket."
+          - id: D
+            answer: "Khi cả client và server cần gửi lệnh thường xuyên"
+            explanation: "Sai vì giao tiếp hai chiều tần suất cao là trường hợp sử dụng điển hình của WebSocket."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Frame, Message, Control Frame và Đóng kết nối WebSocket"
+    questions:
+      - index: 0
+        question: "Điểm khác biệt giữa WebSocket frame và message là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Message chỉ chứa tín hiệu điều khiển kết nối"
+            explanation: "Sai vì tín hiệu điều khiển kết nối (Ping, Pong, Close) được biểu diễn bằng các control frame, còn message chứa dữ liệu ứng dụng."
+          - id: B
+            answer: "Frame chỉ xuất hiện trong HTTP Upgrade ban đầu"
+            explanation: "Sai vì giai đoạn HTTP Upgrade dùng bản tin HTTP văn bản; các WebSocket frame chỉ bắt đầu truyền sau khi nâng cấp xong."
+          - id: C
+            answer: "Một message có thể chứa nhiều frame"
+            explanation: "Đúng vì WebSocket cho phép phân mảnh (fragmentation) một message lớn thành một frame đầu (`FIN=0`) nối tiếp bằng các continuation frame cho đến frame cuối (`FIN=1`)."
+          - id: D
+            answer: "Một frame có thể chứa nhiều message độc lập"
+            explanation: "Sai vì mỗi data frame chỉ thuộc về một message duy nhất; không gộp nhiều message ứng dụng độc lập vào chung một frame."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi gửi WebSocket text message, payload phải thỏa mãn yêu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nội dung văn bản phải mã hóa bằng Base64"
+            explanation: "Sai vì text frame truyền trực tiếp chuỗi văn bản đã mã hóa UTF-8 mà không bắt buộc phải bọc Base64."
+          - id: B
+            answer: "Nội dung phải có dạng JSON với trường type"
+            explanation: "Sai vì WebSocket không ràng buộc cấu trúc nội dung ứng dụng như JSON; text frame có thể chứa bất kỳ chuỗi văn bản hợp lệ nào."
+          - id: C
+            answer: "Nội dung văn bản được biểu diễn bằng UTF-8 hợp lệ"
+            explanation: "Đúng vì RFC 6455 bắt buộc payload của text frame (`opcode 0x1`) phải là chuỗi byte UTF-8 hợp lệ (nếu sai chuẩn UTF-8 thì kết nối phải bị đóng với mã `1007`)."
+          - id: D
+            answer: "Nội dung phải được đóng gói thành byte UTF-16"
+            explanation: "Sai vì chuẩn WebSocket quy định mã hóa ký tự bắt buộc cho text frame là UTF-8, không phải UTF-16."
+        correctAnswerId: C
+      - index: 2
+        question: "WebSocket binary message thích hợp để truyền loại dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu byte cần giữ nguyên cấu trúc nhị phân"
+            explanation: "Đúng vì binary frame (`opcode 0x2`) truyền nguyên vẹn mảng byte nhị phân (như âm thanh, hình ảnh, Protobuf/MessagePack) mà không áp đặt kiểm tra hay chuyển đổi UTF-8."
+          - id: B
+            answer: "Nội dung JSON cần parser chuyển thành object"
+            explanation: "Sai vì JSON là định dạng văn bản nên thông thường được truyền qua text frame UTF-8."
+          - id: C
+            answer: "Các STOMP header cần thay thế frame dữ liệu"
+            explanation: "Sai vì giao thức STOMP truyền các frame văn bản bao gồm command, header và body qua WebSocket text message (hoặc payload byte trong STOMP body)."
+          - id: D
+            answer: "Các HTTP header cần gửi trong mỗi request"
+            explanation: "Sai vì WebSocket không gửi HTTP header kèm theo từng frame sau khi handshake đã hoàn tất."
+        correctAnswerId: A
+      - index: 3
+        question: "Tại sao frame từ WebSocket client đến server cần được masking?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để bảo đảm mỗi message được xử lý đúng một lần"
+            explanation: "Sai vì masking chỉ dùng phép XOR với 32-bit masking key trên mỗi frame, không liên quan đến ngữ nghĩa xử lý đúng một lần."
+          - id: B
+            answer: "Ngăn client tạo mẫu byte trên dây gây nhầm lẫn proxy"
+            explanation: "Đúng vì masking XOR với khóa ngẫu nhiên ngăn mã độc trên trình duyệt cố tình tạo payload giống HTTP request hợp lệ để đầu độc bộ nhớ đệm của proxy trung gian (cache poisoning)."
+          - id: C
+            answer: "Để nén payload trước khi chuyển qua proxy HTTP"
+            explanation: "Sai vì masking giữ nguyên kích thước payload bằng phép XOR chứ không làm giảm dung lượng dữ liệu."
+          - id: D
+            answer: "Để cung cấp mã hóa thay thế cho kết nối TLS"
+            explanation: "Sai vì masking key được gửi công khai ngay trong header của frame nên không có tác dụng bảo mật chống nghe lén như TLS."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi một message WebSocket bị phân mảnh, frame continuation dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ định một subprotocol mới cho session hiện tại"
+            explanation: "Sai vì subprotocol chỉ được thương lượng một lần khi handshake và không đổi giữa phiên bằng continuation frame."
+          - id: B
+            answer: "Mang payload tiếp theo của message đang mở"
+            explanation: "Đúng vì các đoạn tiếp theo và đoạn cuối của một message phân mảnh đều mang opcode `0x0` (continuation frame) để bên nhận ghép nối tiếp vào fragment mở đầu."
+          - id: C
+            answer: "Đánh dấu một message mới không liên quan message trước"
+            explanation: "Sai vì message mới phải bắt đầu bằng opcode Text (`0x1`) hoặc Binary (`0x2`), còn continuation (`0x0`) nối tiếp dữ liệu của message hiện tại."
+          - id: D
+            answer: "Xác nhận toàn bộ message đã lưu trong broker"
+            explanation: "Sai vì continuation frame chỉ phục vụ phân mảnh dữ liệu ở tầng khung truyền WebSocket, không phải xác nhận lưu trữ của broker."
+        correctAnswerId: B
+      - index: 5
+        question: "Ping frame trong WebSocket thường phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra kết nối và yêu cầu phản hồi Pong"
+            explanation: "Đúng vì Ping (`opcode 0x9`) là control frame dùng làm tín hiệu keepalive/kiểm tra kết nối còn sống ở tầng giao thức và yêu cầu đầu bên kia trả lời Pong."
+          - id: B
+            answer: "Xác nhận dữ liệu đã được ghi vào database"
+            explanation: "Sai vì Ping chỉ kiểm tra tình trạng sống của kết nối WebSocket, không xác nhận trạng thái lưu trữ nghiệp vụ trong database."
+          - id: C
+            answer: "Thương lượng lại thông số của HTTP handshake"
+            explanation: "Sai vì thông số HTTP handshake chỉ thương lượng một lần lúc khởi tạo kết nối."
+          - id: D
+            answer: "Gửi định danh người dùng để xác thực lại"
+            explanation: "Sai vì Ping là control frame giữ kết nối (payload tối đa 125 byte) chứ không phải cơ chế tái xác thực danh tính."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi nhận Ping frame hợp lệ, một endpoint WebSocket cần phản ứng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi Close để khởi tạo quy trình đóng session"
+            explanation: "Sai vì Ping chỉ yêu cầu kiểm tra kết nối còn hoạt động chứ không phải yêu cầu đóng phiên."
+          - id: B
+            answer: "Gửi Pong tương ứng theo quy tắc của giao thức"
+            explanation: "Đúng vì RFC 6455 quy định bên nhận Ping (trừ khi đã gửi Close frame) phải phản hồi lại bằng một Pong frame (`opcode 0xA`) chứa nguyên vẹn application data của Ping đó."
+          - id: C
+            answer: "Gửi message Text để thay thế protocol control"
+            explanation: "Sai vì phản hồi Ping phải là Pong control frame ở tầng giao thức để phía gửi nhận diện chuẩn xác, không thay bằng data frame Text."
+          - id: D
+            answer: "Gửi một HTTP GET tới endpoint ping tương ứng"
+            explanation: "Sai vì Ping/Pong trao đổi trực tiếp qua frame trên kết nối WebSocket đang mở, không tạo HTTP request mới."
+        correctAnswerId: B
+      - index: 7
+        question: "Vai trò của Close control frame trong WebSocket là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thương lượng subprotocol mới trong cùng session"
+            explanation: "Sai vì Close frame kết thúc phiên hiện tại chứ không đổi subprotocol."
+          - id: B
+            answer: "Yêu cầu server thực hiện lại handshake HTTP"
+            explanation: "Sai vì để kết nối lại sau khi đóng, client phải mở kết nối TCP và thực hiện handshake mới chứ không dùng Close frame để tái handshake trên kết nối cũ."
+          - id: C
+            answer: "Đánh dấu message nghiệp vụ đã được broker lưu"
+            explanation: "Sai vì Close frame thuộc tầng điều khiển kết nối WebSocket, không liên quan đến xác nhận lưu trữ của broker."
+          - id: D
+            answer: "Tham gia thủ tục đóng kết nối có kiểm soát"
+            explanation: "Đúng vì một bên gửi Close frame (có thể kèm close code và lý do) và bên kia gửi lại Close frame xác nhận trước khi đóng socket TCP (closing handshake)."
+        correctAnswerId: D
+      - index: 8
+        question: "Close code 1000 thường mang ý nghĩa nào trong WebSocket?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết nối bị đóng do dữ liệu text sai định dạng"
+            explanation: "Sai vì đóng do dữ liệu không nhất quán/sai chuẩn UTF-8 tương ứng với mã `1007`."
+          - id: B
+            answer: "Kết nối được đóng bình thường theo giao thức"
+            explanation: "Đúng vì mã `1000` (Normal Closure) biểu thị kết nối đã hoàn thành mục đích sử dụng và được đóng bình thường, không có lỗi."
+          - id: C
+            answer: "Kết nối bị đóng do server gặp lỗi nội bộ"
+            explanation: "Sai vì lỗi bất ngờ phía server khi xử lý yêu cầu thường tương ứng với mã `1011` (Internal Error)."
+          - id: D
+            answer: "Kết nối bị đóng do kích thước message quá lớn"
+            explanation: "Sai vì đóng do message vượt quá giới hạn kích thước tương ứng với mã `1009` (Message Too Big)."
+        correctAnswerId: B
+      - index: 9
+        question: "Phát biểu nào đúng về close code 1006 của WebSocket?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã được gửi trong Close frame khi client đóng bình thường"
+            explanation: "Sai vì khi đóng bình thường sẽ gửi mã `1000`, còn `1006` không bao giờ được phép truyền qua dây trong Close frame."
+          - id: B
+            answer: "Mã được gửi trong Close frame khi payload nhị phân quá lớn"
+            explanation: "Sai vì payload quá lớn dùng mã `1009`, và RFC 6455 cấm gửi mã `1006` trong bất kỳ Close frame nào."
+          - id: C
+            answer: "Mã được gửi trong Close frame khi server chủ động shutdown"
+            explanation: "Sai vì khi server chủ động tắt/khởi động lại có kiểm soát thường gửi mã `1001` (Going Away)."
+          - id: D
+            answer: "Mã trạng thái dự phòng, không gửi trong Close frame"
+            explanation: "Đúng vì `1006` (Abnormal Closure) là mã nội bộ dành riêng cho API phía client/server báo kết nối bị rớt đột ngột mà không nhận được Close frame hợp lệ, không được gửi trên mạng."
+        correctAnswerId: D
+      - index: 10
+        question: "Điều kiện nào đúng đối với WebSocket control frames?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Payload tối đa 256 byte và cần opcode riêng"
+            explanation: "Sai vì RFC 6455 giới hạn kích thước payload của mọi control frame tối đa là `125` byte (vừa trong trường độ dài 7-bit) chứ không phải 256 byte."
+          - id: B
+            answer: "Payload có thể phân mảnh cùng message văn bản"
+            explanation: "Sai vì control frame bắt buộc `FIN=1`, không được phép phân mảnh qua nhiều frame (dù có thể xen giữa các fragment của một data message)."
+          - id: C
+            answer: "Payload tối đa 125 byte và không được phân mảnh"
+            explanation: "Đúng vì theo RFC 6455, tất cả các control frame (Close, Ping, Pong) chỉ được mang payload tối đa `125` byte và luôn phải nằm gọn trong một frame duy nhất (`FIN=1`)."
+          - id: D
+            answer: "Payload không có giới hạn nếu gửi qua HTTP/2"
+            explanation: "Sai vì giới hạn 125 byte và không phân mảnh là quy tắc cố định của cấu trúc control frame WebSocket."
+        correctAnswerId: C
+      - index: 11
+        question: "permessage-deflate trong WebSocket liên quan trực tiếp đến cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thương lượng cấu hình xác thực của WebSocket"
+            explanation: "Sai vì `permessage-deflate` không liên quan đến xác thực danh tính người dùng."
+          - id: B
+            answer: "Thương lượng cơ chế replay khi client kết nối lại"
+            explanation: "Sai vì `permessage-deflate` là extension nén dữ liệu, không cung cấp cơ chế lưu trữ hay phát lại message."
+          - id: C
+            answer: "Thương lượng subprotocol cho các command STOMP"
+            explanation: "Sai vì subprotocol STOMP được thương lượng qua `Sec-WebSocket-Protocol`, không phải `permessage-deflate`."
+          - id: D
+            answer: "Thương lượng mở rộng để nén message"
+            explanation: "Đúng vì `permessage-deflate` (RFC 7692) là WebSocket extension được thương lượng qua header `Sec-WebSocket-Extensions` nhằm nén payload các message bằng thuật toán DEFLATE."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Vòng đời Client WebSocket trên Trình duyệt và Heartbeat"
+    questions:
+      - index: 0
+        question: "Trong trình duyệt, WebSocket.readyState bằng OPEN cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết nối sẵn sàng gửi và nhận message"
+            explanation: "Đúng vì hằng số `WebSocket.OPEN` (`1`) cho biết quá trình handshake đã hoàn tất và kết nối đã mở để trao đổi dữ liệu hai chiều."
+          - id: B
+            answer: "Client đang chờ HTTP handshake hoàn thành"
+            explanation: "Sai vì trạng thái đang chờ handshake tương ứng với `WebSocket.CONNECTING` (`0`)."
+          - id: C
+            answer: "Kết nối đã đóng và không thể mở lại"
+            explanation: "Sai vì trạng thái đã đóng hoàn toàn tương ứng với `WebSocket.CLOSED` (`3`)."
+          - id: D
+            answer: "Kết nối đang thực hiện thủ tục đóng session"
+            explanation: "Sai vì trạng thái đang thực hiện closing handshake tương ứng với `WebSocket.CLOSING` (`2`)."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi WebSocket còn CONNECTING, ứng dụng JavaScript nên làm gì trước khi gọi socket.send?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi trước vì browser sẽ đệm tới khi handshake xong"
+            explanation: "Sai vì WebSocket API chuẩn của trình duyệt sẽ ném ngoại lệ `InvalidStateError` nếu gọi `send()` khi `readyState` vẫn là `CONNECTING`."
+          - id: B
+            answer: "Gọi send lặp lại tới khi kết nối chuyển trạng thái"
+            explanation: "Sai vì gọi `send()` lặp lại trong trạng thái `CONNECTING` sẽ liên tục ném ngoại lệ thay vì chờ sự kiện kết nối."
+          - id: C
+            answer: "Chờ readyState chuyển sang OPEN rồi mới gửi"
+            explanation: "Đúng vì ứng dụng cần lắng nghe sự kiện `open` (hoặc kiểm tra `socket.readyState === WebSocket.OPEN`) rồi mới gọi `socket.send(...)` (hoặc đệm vào hàng đợi ứng dụng riêng trước khi mở)."
+          - id: D
+            answer: "Chuyển message vào phần body của HTTP handshake"
+            explanation: "Sai vì HTTP Upgrade handshake WebSocket sử dụng `GET` không mang message nghiệp vụ trong body và trình duyệt không cho tùy chỉnh body handshake."
+        correctAnswerId: C
+      - index: 2
+        question: "Thuộc tính bufferedAmount của WebSocket trên browser thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng message server đã xác nhận xử lý"
+            explanation: "Sai vì giao thức WebSocket gốc không có cơ chế xác nhận xử lý ứng dụng để cập nhật vào `bufferedAmount`."
+          - id: B
+            answer: "Lượng byte dữ liệu đã xếp hàng chờ truyền đi"
+            explanation: "Đúng vì `bufferedAmount` cho biết số byte dữ liệu đã được truyền vào `send()` nhưng trình duyệt chưa kịp đẩy ra mạng, hữu ích để kiểm soát tốc độ gửi (backpressure phía client)."
+          - id: C
+            answer: "Số frame Ping được gửi trong kết nối hiện tại"
+            explanation: "Sai vì trình duyệt tự quản lý control frame Ping/Pong nội bộ và không đếm chúng vào `bufferedAmount`."
+          - id: D
+            answer: "Lượng byte message đã nhận nhưng chưa được xử lý"
+            explanation: "Sai vì `bufferedAmount` đo hàng đợi dữ liệu gửi đi (outbound), không đo dữ liệu nhận về."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi component sở hữu riêng WebSocket và không còn cần kết nối, thao tác phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tháo các handler rồi đóng socket của component"
+            explanation: "Đúng vì dọn dẹp các event listener (`open`, `message`, `close`, `error`) và gọi `socket.close()` khi component unmount giúp tránh rò rỉ bộ nhớ, ngăn callback lỗi thời chạy và giải phóng kết nối trên server."
+          - id: B
+            answer: "Xóa state giao diện nhưng vẫn giữ kết nối cũ"
+            explanation: "Sai vì giữ kết nối cũ không dùng tới gây lãng phí socket/tài nguyên trên cả trình duyệt lẫn server."
+          - id: C
+            answer: "Giữ listener đến khi server gửi Close frame"
+            explanation: "Sai vì nếu server không chủ động đóng, kết nối và listener sẽ tồn tại mãi dù component đã bị hủy."
+          - id: D
+            answer: "Mở socket mới và chuyển listener sang kết nối đó"
+            explanation: "Sai vì khi component không còn cần kết nối nữa thì phải đóng giải phóng chứ không mở thêm kết nối mới."
+        correctAnswerId: A
+      - index: 4
+        question: "Sau khi một WebSocket đã CLOSED, ứng dụng muốn kết nối lại thì làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi Ping mới từ chính socket đã đóng"
+            explanation: "Sai vì đối tượng `WebSocket` đã đóng không thể gửi thêm bất kỳ frame nào (và API trình duyệt cũng không cung cấp hàm gửi Ping thủ công)."
+          - id: B
+            answer: "Tạo WebSocket mới và thực hiện handshake mới"
+            explanation: "Đúng vì một đối tượng `WebSocket` ở trạng thái `CLOSED` không thể tái mở; ứng dụng phải khởi tạo `new WebSocket(url)` để thiết lập kết nối và handshake mới."
+          - id: C
+            answer: "Gọi send trên socket cũ để tái mở kết nối"
+            explanation: "Sai vì gọi `send()` trên socket đã `CLOSED` không tái mở kết nối được."
+          - id: D
+            answer: "Đổi thuộc tính readyState của socket cũ sang OPEN"
+            explanation: "Sai vì `readyState` là thuộc tính chỉ đọc (read-only) do trình duyệt quản lý theo trạng thái kết nối thực tế."
+        correctAnswerId: B
+      - index: 5
+        question: "Với trình duyệt dùng WebSocket API gốc, cách nào phù hợp để theo dõi dữ liệu đến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lắng nghe sự kiện message bằng callback"
+            explanation: "Đúng vì WebSocket API trên trình duyệt phát sự kiện `message` (`socket.addEventListener('message', ...)` hoặc `onmessage`) mỗi khi nhận đủ một message hoàn chỉnh."
+          - id: B
+            answer: "Gửi lại HTTP GET sau mỗi frame nhận được"
+            explanation: "Sai vì WebSocket giữ kết nối mở để nhận liên tục theo sự kiện, không cần gửi HTTP `GET` để lấy dữ liệu mới."
+          - id: C
+            answer: "Đọc thuộc tính bufferedAmount liên tục"
+            explanation: "Sai vì `bufferedAmount` phản ánh dữ liệu đang chờ gửi đi, không chứa dữ liệu nhận được từ server."
+          - id: D
+            answer: "Đọc body của response bằng fetch stream"
+            explanation: "Sai vì `fetch` là API gửi HTTP request thông thường chứ không dùng để đọc message của một kết nối WebSocket đang mở."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi trình duyệt nhận message JSON không parse được, ứng dụng nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua lỗi parse và chuyển payload đến tầng nghiệp vụ"
+            explanation: "Sai vì đẩy chuỗi hỏng chưa parse được xuống tầng nghiệp vụ có thể làm crash UI hoặc lỗi logic xử lý dữ liệu."
+          - id: B
+            answer: "Gửi lại nguyên message lỗi như một yêu cầu HTTP mới"
+            explanation: "Sai vì gửi lại chuỗi JSON lỗi qua HTTP mới không sửa được dữ liệu và làm phát sinh request dư thừa."
+          - id: C
+            answer: "Bắt lỗi parse và loại bỏ dữ liệu không hợp lệ"
+            explanation: "Đúng vì bọc `JSON.parse` trong `try/catch`, ghi nhận/cảnh báo lỗi và bỏ qua payload không hợp lệ giúp giao diện không bị sập luồng xử lý."
+          - id: D
+            answer: "Cho rằng dữ liệu đã xác thực khi handshake thành công"
+            explanation: "Sai vì handshake thành công chỉ xác nhận kết nối ban đầu, không đảm bảo mọi payload nhận sau đó luôn đúng định dạng JSON hợp lệ."
+        correctAnswerId: C
+      - index: 7
+        question: "Vì sao ứng dụng nên có heartbeat ở tầng ứng dụng trong một số kết nối WebSocket?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát hiện kết nối không còn sống dù chưa báo đóng"
+            explanation: "Đúng vì kết nối half-open (mạng đứt ngầm hoặc proxy/NAT ngắt âm thầm) có thể không gửi FIN/Close frame về trình duyệt; heartbeat định kỳ giúp phát hiện mất phản hồi để chủ động đóng và reconnect."
+          - id: B
+            answer: "Để giải quyết thứ tự message giữa nhiều node"
+            explanation: "Sai vì heartbeat kiểm tra độ sống kết nối, không sắp xếp thứ tự message trên các node backend."
+          - id: C
+            answer: "Để bảo đảm các message được lưu trữ bền vững"
+            explanation: "Sai vì lưu trữ bền vững cần database hoặc message broker chứ không do tín hiệu heartbeat tạo ra."
+          - id: D
+            answer: "Để thay thế yêu cầu xác thực ở mỗi kết nối mới"
+            explanation: "Sai vì heartbeat không thay thế được bước xác thực người dùng khi mở kết nối WebSocket mới."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Spring WebSocket Handler Thuần và Quản lý Session"
+    questions:
+      - index: 0
+        question: "Trong Spring WebSocket không dùng STOMP, lớp nào thích hợp để xử lý text message?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "BinaryWebSocketHandler xử lý thông điệp văn bản mặc định"
+            explanation: "Sai vì `BinaryWebSocketHandler` được thiết kế để xử lý `BinaryMessage` (dữ liệu nhị phân), không phải thông điệp văn bản mặc định."
+          - id: B
+            answer: "SimpMessagingTemplate xử lý trực tiếp frame text raw"
+            explanation: "Sai vì `SimpMessagingTemplate` thuộc mô hình Spring Messaging/STOMP dùng để gửi message tới destination, không phải handler nhận frame raw."
+          - id: C
+            answer: "TextWebSocketHandler xử lý thông điệp văn bản"
+            explanation: "Đúng vì kế thừa `TextWebSocketHandler` (triển khai `WebSocketHandler`) và override `handleTextMessage` là cách chuẩn của Spring để xử lý các `TextMessage` thuần."
+          - id: D
+            answer: "StompBrokerRelayMessageHandler nhận callback frame raw"
+            explanation: "Sai vì `StompBrokerRelayMessageHandler` làm nhiệm vụ chuyển tiếp thông điệp STOMP tới external broker."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong cấu hình Spring WebSocket handler thuần, thao tác nào đăng ký endpoint URL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo setApplicationDestinationPrefixes ở broker"
+            explanation: "Sai vì `setApplicationDestinationPrefixes` thuộc cấu hình `MessageBrokerRegistry` dành cho STOMP, không phải handler thuần."
+          - id: B
+            answer: "Khai báo @MessageMapping trên HTTP controller"
+            explanation: "Sai vì `@MessageMapping` dùng để ánh xạ destination trong STOMP messaging chứ không đăng ký URL WebSocket handler thuần."
+          - id: C
+            answer: "Gọi addHandler trong WebSocketHandlerRegistry"
+            explanation: "Đúng vì khi implement `WebSocketConfigurer`, phương thức `registerWebSocketHandlers(WebSocketHandlerRegistry registry)` dùng `registry.addHandler(handler, \"/ws/...\")` để gắn handler vào đường dẫn URL."
+          - id: D
+            answer: "Gọi convertAndSend trên SimpMessagingTemplate"
+            explanation: "Sai vì `convertAndSend` dùng để gửi message STOMP trong lúc chạy chứ không phải đăng ký URL endpoint."
+        correctAnswerId: C
+      - index: 2
+        question: "Callback afterConnectionEstablished trong Spring WebSocket thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giải mã payload của từng text message mới"
+            explanation: "Sai vì giải mã payload của từng message đến diễn ra trong `handleTextMessage`, không phải lúc mới mở kết nối."
+          - id: B
+            answer: "Khởi tạo trạng thái khi một session đã kết nối"
+            explanation: "Đúng vì `afterConnectionEstablished(WebSocketSession session)` được gọi ngay sau khi handshake thành công, thích hợp để đăng ký session vào registry hoặc khởi tạo trạng thái phiên."
+          - id: C
+            answer: "Dọn registry sau khi session đã đóng"
+            explanation: "Sai vì dọn dẹp registry khi kết thúc kết nối là vai trò của callback `afterConnectionClosed`."
+          - id: D
+            answer: "Ánh xạ STOMP destination tới method Java"
+            explanation: "Sai vì ánh xạ destination tới method Java do `@MessageMapping` trong STOMP đảm nhiệm."
+        correctAnswerId: B
+      - index: 3
+        question: "Phương thức nào của TextWebSocketHandler dùng để tiếp nhận text message?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "afterConnectionClosed với session và CloseStatus"
+            explanation: "Sai vì `afterConnectionClosed` chỉ chạy khi kết nối đã đóng, không tiếp nhận dữ liệu text message."
+          - id: B
+            answer: "handleTextMessage với session và TextMessage"
+            explanation: "Đúng vì Spring gọi `handleTextMessage(WebSocketSession session, TextMessage message)` mỗi khi nhận được một text message từ client."
+          - id: C
+            answer: "supportsPartialMessages với session và TextMessage"
+            explanation: "Sai vì `supportsPartialMessages()` là hàm không tham số trả về `boolean` cho biết handler có nhận từng mảnh frame hay không."
+          - id: D
+            answer: "afterConnectionEstablished với session và handshake"
+            explanation: "Sai vì `afterConnectionEstablished(WebSocketSession session)` chỉ kích hoạt một lần lúc thiết lập kết nối xong."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi một session WebSocket đóng, server nên thực hiện công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ session trong registry để cho phép gửi lại"
+            explanation: "Sai vì session đã đóng không thể dùng để gửi tiếp dữ liệu; giữ lại trong registry sẽ gây rò rỉ bộ nhớ và lỗi khi broadcast."
+          - id: B
+            answer: "Khởi tạo session khác mà không cần handshake"
+            explanation: "Sai vì server không thể tự tạo kết nối WebSocket chủ động thay cho client mà không có TCP/HTTP handshake từ client."
+          - id: C
+            answer: "Gỡ session khỏi registry và giải phóng tài nguyên"
+            explanation: "Đúng vì trong `afterConnectionClosed`, server cần xóa session khỏi danh sách/room đang quản lý và giải phóng bộ đệm hay tài nguyên gắn với phiên đó."
+          - id: D
+            answer: "Chuyển toàn bộ message còn lại thành HTTP response"
+            explanation: "Sai vì kết nối đã nâng cấp lên WebSocket và đang đóng nên không thể biến thành một HTTP response thông thường."
+        correctAnswerId: C
+      - index: 5
+        question: "HandshakeInterceptor trong Spring WebSocket thích hợp cho việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát ACK khi handler nhận message từ client"
+            explanation: "Sai vì `HandshakeInterceptor` chỉ chạy lúc thực hiện HTTP Upgrade handshake ban đầu, không can thiệp vào từng message sau đó."
+          - id: B
+            answer: "Xử lý tất cả message sau khi gửi tới STOMP broker"
+            explanation: "Sai vì việc chặn hoặc xử lý thông điệp trên kênh STOMP dùng `ChannelInterceptor`, không phải `HandshakeInterceptor`."
+          - id: C
+            answer: "Kiểm tra handshake và đặt thuộc tính session"
+            explanation: "Đúng vì `beforeHandshake` của `HandshakeInterceptor` cho phép kiểm tra HTTP request/header/token để cho phép hay từ chối nâng cấp và chép dữ liệu vào `attributes` của `WebSocketSession`."
+          - id: D
+            answer: "Đảm bảo replay lại các message bị client bỏ lỡ"
+            explanation: "Sai vì `HandshakeInterceptor` chỉ kiểm soát quá trình bắt tay kết nối chứ không quản lý lưu trữ hay phát lại message."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong Spring WebSocket, đối tượng nào đại diện cho một kết nối đang hoạt động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "WebSocketSession chứa trạng thái và thao tác gửi"
+            explanation: "Đúng vì `WebSocketSession` đại diện cho một phiên kết nối WebSocket cụ thể, cung cấp `getId()`, `getAttributes()`, `isOpen()`, `sendMessage(...)` và `close()`."
+          - id: B
+            answer: "CloseStatus quản lý session và thao tác gửi message"
+            explanation: "Sai vì `CloseStatus` chỉ chứa mã đóng và chuỗi lý do khi kết nối kết thúc."
+          - id: C
+            answer: "HandshakeInterceptor giữ phiên gửi nhận dữ liệu"
+            explanation: "Sai vì `HandshakeInterceptor` là thành phần chặn lúc bắt tay handshake, không đại diện cho kết nối đang chạy."
+          - id: D
+            answer: "TextMessage chứa trạng thái của phiên kết nối"
+            explanation: "Sai vì `TextMessage` chỉ là đối tượng gói payload văn bản được truyền qua kết nối."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi nhiều luồng cùng gửi qua một WebSocketSession của Spring, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi luồng mở một HTTP response trên cùng session"
+            explanation: "Sai vì WebSocket không hoạt động theo từng HTTP response trên mỗi luồng gửi."
+          - id: B
+            answer: "Gửi đồng thời vì WebSocketSession đã tuần tự hóa"
+            explanation: "Sai vì `WebSocketSession` chuẩn của Spring/Jakarta WebSocket không bảo đảm an toàn khi nhiều luồng gọi `sendMessage` đồng thời và có thể ném `IllegalStateException`."
+          - id: C
+            answer: "Gửi từng frame qua các worker không đồng bộ hóa"
+            explanation: "Sai vì gọi gửi song song không đồng bộ hóa trên cùng session dễ gây xen kẽ frame lỗi hoặc ngoại lệ trạng thái."
+          - id: D
+            answer: "Dùng decorator để điều phối gửi tuần tự"
+            explanation: "Đúng vì bọc session bằng `ConcurrentWebSocketSessionDecorator` (hoặc hàng đợi gửi riêng từng session) giúp tuần tự hóa các lệnh gửi đồng thời và kiểm soát giới hạn thời gian/kích thước buffer gửi."
+        correctAnswerId: D
+      - index: 8
+        question: "Trong handler Spring WebSocket thuần, thao tác nào phát text message tới một session?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi addHandler với một đối tượng TextMessage"
+            explanation: "Sai vì `addHandler` dùng ở lúc cấu hình để đăng ký `WebSocketHandler` với URL path."
+          - id: B
+            answer: "Gọi getPrincipal với một đối tượng TextMessage"
+            explanation: "Sai vì `getPrincipal()` là phương thức không tham số lấy thông tin danh tính người dùng của session."
+          - id: C
+            answer: "Gọi setAllowedOrigins với một đối tượng TextMessage"
+            explanation: "Sai vì `setAllowedOrigins` dùng để cấu hình danh sách Origin được phép lúc đăng ký handler."
+          - id: D
+            answer: "Gọi sendMessage với một đối tượng TextMessage"
+            explanation: "Đúng vì `session.sendMessage(new TextMessage(...))` là phương thức trên `WebSocketSession` để gửi một text message xuống client."
+        correctAnswerId: D
+      - index: 9
+        question: "Khác biệt giữa raw WebSocket handler và @MessageMapping của Spring là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@MessageMapping xử lý trực tiếp binary WebSocket frame"
+            explanation: "Sai vì `@MessageMapping` làm việc với đối tượng thông điệp đã được tách theo subprotocol STOMP và chuyển đổi qua `MessageConverter`, không xử lý frame nhị phân raw trực tiếp."
+          - id: B
+            answer: "@MessageMapping xử lý message theo mô hình messaging STOMP"
+            explanation: "Đúng vì raw handler (`TextWebSocketHandler`/`BinaryWebSocketHandler`) nhận trực tiếp frame/payload thuần tự định nghĩa, còn `@MessageMapping` định tuyến dựa trên destination header của mô hình messaging STOMP."
+          - id: C
+            answer: "Raw handler chỉ nhận dữ liệu khi đã SUBSCRIBE destination"
+            explanation: "Sai vì khái niệm `SUBSCRIBE` destination thuộc về STOMP chứ không tồn tại trong raw WebSocket handler."
+          - id: D
+            answer: "Raw handler chỉ có thể gửi dữ liệu nếu dùng broker relay"
+            explanation: "Sai vì raw handler gửi trực tiếp qua `WebSocketSession.sendMessage`, không cần STOMP broker relay."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "STOMP trên WebSocket, Định tuyến và Broker Relay"
+    questions:
+      - index: 0
+        question: "Lợi ích chính của STOMP trên WebSocket trong ứng dụng Spring là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp destination và lệnh messaging"
+            explanation: "Đúng vì WebSocket thuần chỉ cung cấp luồng frame thô; STOMP bổ sung các lệnh chuẩn (`CONNECT`, `SUBSCRIBE`, `SEND`, `MESSAGE`) và `destination` giúp định tuyến pub/sub và ánh xạ `@MessageMapping` rõ ràng."
+          - id: B
+            answer: "Cung cấp mã hóa payload thay thế chứng chỉ TLS"
+            explanation: "Sai vì STOMP là giao thức truyền thông điệp dạng text trên đường truyền, không có chức năng mã hóa thay cho TLS."
+          - id: C
+            answer: "Cung cấp xác nhận HTTP cho từng WebSocket frame"
+            explanation: "Sai vì sau handshake không còn HTTP request/response cho từng frame; STOMP chỉ dùng frame `RECEIPT` hoặc `ACK` riêng của STOMP."
+          - id: D
+            answer: "Quy định broker lưu message để replay khi reconnect"
+            explanation: "Sai vì đặc tả STOMP định nghĩa cấu trúc lệnh và phiên trao đổi, còn việc lưu bền vững hay replay phụ thuộc vào thiết kế broker và ứng dụng."
+        correctAnswerId: A
+      - index: 1
+        question: "Cặp STOMP frame nào thường bắt đầu quá trình thiết lập phiên STOMP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client gửi SUBSCRIBE và server trả ACK"
+            explanation: "Sai vì client phải thiết lập phiên STOMP trước rồi mới có thể `SUBSCRIBE`, và server không trả `ACK` cho frame `SUBSCRIBE` (trừ khi có `receipt`)."
+          - id: B
+            answer: "Client gửi SEND và server trả MESSAGE"
+            explanation: "Sai vì `SEND` và `MESSAGE` dùng để trao đổi dữ liệu sau khi phiên STOMP đã mở."
+          - id: C
+            answer: "Client gửi DISCONNECT và server trả RECEIPT"
+            explanation: "Sai vì `DISCONNECT` dùng ở cuối phiên để đóng kết nối STOMP có kiểm soát."
+          - id: D
+            answer: "Client gửi CONNECT và server trả CONNECTED"
+            explanation: "Đúng vì ngay sau khi WebSocket mở, client gửi frame `CONNECT` (hoặc `STOMP`) kèm phiên bản/thông tin xác thực và server phản hồi `CONNECTED` khi chấp nhận phiên."
+        correctAnswerId: D
+      - index: 2
+        question: "STOMP SUBSCRIBE được dùng vào mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi message tới một destination của ứng dụng"
+            explanation: "Sai vì gửi dữ liệu tới destination sử dụng frame `SEND`."
+          - id: B
+            answer: "Đăng ký nhận message từ một destination"
+            explanation: "Đúng vì client gửi frame `SUBSCRIBE` kèm `id` và `destination` để lắng nghe các frame `MESSAGE` được phát tới đích đó."
+          - id: C
+            answer: "Yêu cầu ngắt toàn bộ session STOMP hiện tại"
+            explanation: "Sai vì ngắt phiên STOMP sử dụng frame `DISCONNECT` (còn hủy một đăng ký cụ thể dùng `UNSUBSCRIBE`)."
+          - id: D
+            answer: "Xác nhận đã xử lý một message nhận trước đó"
+            explanation: "Sai vì xác nhận đã xử lý message sử dụng frame `ACK`."
+        correctAnswerId: B
+      - index: 3
+        question: "STOMP SEND được dùng trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi message đến destination đã chỉ định"
+            explanation: "Đúng vì frame `SEND` mang header `destination` và phần body để client gửi thông điệp tới ứng dụng hoặc broker."
+          - id: B
+            answer: "Ngắt kết nối sau khi hoàn tất subscription"
+            explanation: "Sai vì ngắt kết nối dùng frame `DISCONNECT`."
+          - id: C
+            answer: "Xác nhận một message nhận được qua subscription"
+            explanation: "Sai vì xác nhận message nhận được dùng frame `ACK`."
+          - id: D
+            answer: "Đăng ký nhận message từ một destination"
+            explanation: "Sai vì đăng ký lắng nghe từ destination dùng frame `SUBSCRIBE`."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi /app được cấu hình làm application destination prefix trong Spring STOMP, message gửi tới /app được xử lý ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP controller xử lý như một request GET mới"
+            explanation: "Sai vì thông điệp STOMP đi qua kênh WebSocket message broker của Spring chứ không qua HTTP `GET` controller."
+          - id: B
+            answer: "Simple broker sẽ broadcast trực tiếp cho subscriber"
+            explanation: "Sai vì tiền tố `/app` chỉ định đích đến tầng ứng dụng để logic controller xử lý trước, không đi thẳng vào broker broadcast."
+          - id: C
+            answer: "Broker relay lưu giữ message để phát lại sau"
+            explanation: "Sai vì message có tiền tố `/app` được định tuyến vào `SimpAnnotationMethodMessageHandler` của ứng dụng trước."
+          - id: D
+            answer: "Các application handler ánh xạ bởi @MessageMapping"
+            explanation: "Đúng vì `setApplicationDestinationPrefixes(\"/app\")` định tuyến các message có destination bắt đầu bằng `/app` tới các phương thức `@MessageMapping` trong `@Controller`."
+        correctAnswerId: D
+      - index: 5
+        question: "Với Spring simple broker cấu hình /topic, message gửi tới /topic thường được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Session chỉ gửi message đến client đã phát nó"
+            explanation: "Sai vì `/topic` thường dùng cho pub/sub phân phối tới tất cả subscriber đang đăng ký đích đó, không chỉ gửi lại cho người phát."
+          - id: B
+            answer: "Message được coi là yêu cầu gọi một @MessageMapping"
+            explanation: "Sai vì các destination bắt đầu bằng tiền tố broker (`/topic`) đi thẳng vào `SimpleBrokerMessageHandler`, bỏ qua `@MessageMapping`."
+          - id: C
+            answer: "Controller ứng dụng phải phản hồi HTTP 200 tương ứng"
+            explanation: "Sai vì thông điệp STOMP truyền bất đồng bộ trên WebSocket, không dùng HTTP status `200`."
+          - id: D
+            answer: "Broker phân phối message đến subscriber phù hợp"
+            explanation: "Đúng vì với `enableSimpleBroker(\"/topic\")`, simple broker lưu danh sách subscription trong bộ nhớ và chuyển tiếp frame `MESSAGE` tới các session đã đăng ký đích tương ứng."
+        correctAnswerId: D
+      - index: 6
+        question: "Annotation @MessageMapping trong Spring dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ánh xạ địa chỉ HTTP handshake tới TCP socket"
+            explanation: "Sai vì endpoint HTTP handshake được đăng ký qua `StompEndpointRegistry.addEndpoint(...)`, không dùng `@MessageMapping`."
+          - id: B
+            answer: "Ánh xạ destination ứng dụng tới phương thức xử lý"
+            explanation: "Đúng vì `@MessageMapping(\"/chat.send\")` ánh xạ STOMP message gửi tới destination ứng dụng (ví dụ `/app/chat.send`) vào phương thức Java xử lý trong `@Controller`."
+          - id: C
+            answer: "Ánh xạ quyền admin cho tất cả session STOMP"
+            explanation: "Sai vì `@MessageMapping` định tuyến xử lý message chứ không thiết lập quyền admin."
+          - id: D
+            answer: "Ánh xạ chủ đề broker với quy tắc của SSLContext"
+            explanation: "Sai vì cấu hình TLS/`SSLContext` nằm ở tầng server/connector, không liên quan tới `@MessageMapping`."
+        correctAnswerId: B
+      - index: 7
+        question: "Annotation @SendTo có thể được dùng khi nào trong Spring STOMP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi giá trị trả về tới destination chỉ định"
+            explanation: "Đúng vì gắn `@SendTo(\"/topic/room\")` trên phương thức `@MessageMapping` giúp Spring tự động gửi giá trị trả về của phương thức tới broker destination đó."
+          - id: B
+            answer: "Thay thế yêu cầu kiểm tra quyền của session"
+            explanation: "Sai vì `@SendTo` chỉ định địa chỉ phát kết quả trả về, không kiểm tra hay thay thế cơ chế phân quyền."
+          - id: C
+            answer: "Đánh dấu message được broker ghi bền vững sau khi gửi"
+            explanation: "Sai vì `@SendTo` không quy định tính bền vững lưu trữ của broker."
+          - id: D
+            answer: "Đăng ký subscription cho client trước khi gửi"
+            explanation: "Sai vì client tự thực hiện `SUBSCRIBE`; `@SendTo` chỉ dùng phía server để xuất bản thông điệp đầu ra."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi cần gửi phản hồi riêng cho người dùng trong Spring STOMP, cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sử dụng một destination chỉ chứa thông tin session"
+            explanation: "Sai vì một user có thể mở nhiều tab/session và tự ghép `sessionId` dễ gây rò rỉ hoặc sai lệch định tuyến khi mở rộng."
+          - id: B
+            answer: "Sử dụng user destination với cơ chế @SendToUser"
+            explanation: "Đúng vì `@SendToUser` (hoặc `SimpMessagingTemplate.convertAndSendToUser`) kết hợp tiền tố `/user` giúp Spring `UserDestinationMessageHandler` tự chuyển tới đúng các session thuộc `Principal` của người dùng đó."
+          - id: C
+            answer: "Sử dụng một destination trỏ tới endpoint HTTP GET"
+            explanation: "Sai vì tin nhắn STOMP gửi qua broker destination chứ không trỏ tới endpoint HTTP `GET`."
+          - id: D
+            answer: "Sử dụng một topic chung không có kiểm tra quyền"
+            explanation: "Sai vì phát vào topic chung không kiểm tra quyền sẽ làm mọi người dùng khác đọc được dữ liệu riêng tư."
+        correctAnswerId: B
+      - index: 9
+        question: "SimpMessagingTemplate trong Spring STOMP thường được dùng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chủ động gửi message tới destination từ mã server"
+            explanation: "Đúng vì `SimpMessagingTemplate` cho phép bất kỳ service, scheduler hoặc event listener nào trên server chủ động push message tới `/topic/...` hoặc `/user/...` mà không cần chờ lời gọi `@MessageMapping`."
+          - id: B
+            answer: "Đổi phiên bản giao thức của HTTP handshake"
+            explanation: "Sai vì `SimpMessagingTemplate` chỉ gửi thông điệp qua broker channel nội bộ, không thao tác vào HTTP handshake."
+          - id: C
+            answer: "Đăng ký subscription mới cho client ở destination"
+            explanation: "Sai vì việc đăng ký subscription phải do client gửi frame `SUBSCRIBE`."
+          - id: D
+            answer: "Cấu hình broker relay mỗi lần thực hiện lệnh gửi"
+            explanation: "Sai vì broker relay được cấu hình một lần khi khởi động ứng dụng trong `WebSocketMessageBrokerConfigurer`."
+        correctAnswerId: A
+      - index: 10
+        question: "Spring STOMP simple broker có giới hạn chính nào khi mở rộng nhiều node?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trạng thái subscription cục bộ khó chia sẻ giữa node"
+            explanation: "Đúng vì `SimpleBroker` lưu bảng subscription hoàn toàn trong RAM nội bộ của từng instance Spring; node A gửi broadcast sẽ không tới được client đang giữ kết nối trên node B."
+          - id: B
+            answer: "Subscription được lưu bền vững và tự replay giữa node"
+            explanation: "Sai vì `SimpleBroker` chỉ lưu tạm trong bộ nhớ một instance, không bền vững và không tự đồng bộ qua nhiều node."
+          - id: C
+            answer: "Đồng bộ message giữa các instance bằng simple broker"
+            explanation: "Sai vì simple broker không có cơ chế clustering hay chia sẻ message giữa các instance ứng dụng."
+          - id: D
+            answer: "Dựa vào cookie để dùng chung subscription giữa node"
+            explanation: "Sai vì cookie chỉ giúp load balancer gắn sticky session, không chia sẻ được thông điệp phát từ một node sang các node khác."
+        correctAnswerId: A
+      - index: 11
+        question: "Lựa chọn nào thường phù hợp để mở rộng định tuyến STOMP qua nhiều node Spring?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ subscription trong biến static của mỗi instance"
+            explanation: "Sai vì biến `static` chỉ tồn tại trong phạm vi một JVM riêng lẻ, không chia sẻ giữa các node khác nhau."
+          - id: B
+            answer: "Dùng handshake interceptor để thay broker chung"
+            explanation: "Sai vì `HandshakeInterceptor` chỉ chạy lúc kết nối ban đầu, không có chức năng định tuyến thông điệp liên node."
+          - id: C
+            answer: "Chia WebSocket session theo topic bằng cookie trình duyệt"
+            explanation: "Sai vì cookie trình duyệt không giúp một node phát sự kiện tới các session đang mở ở những node khác."
+          - id: D
+            answer: "Dùng broker relay tới message broker có hỗ trợ STOMP"
+            explanation: "Đúng vì cấu hình `enableStompBrokerRelay` kết nối mọi node Spring tới một external STOMP broker (như RabbitMQ/ActiveMQ) đóng vai trò kênh định tuyến tập trung."
+        correctAnswerId: D
+      - index: 12
+        question: "Trong STOMP, chế độ ack client-individual hỗ trợ cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Broker tự gửi ACK sau mỗi frame SEND"
+            explanation: "Sai vì `client-individual` áp dụng cho phía client xác nhận các frame `MESSAGE` đã nhận từ subscription, không phải broker gửi ACK."
+          - id: B
+            answer: "Broker đánh dấu message đã xử lý ngay khi CONNECT"
+            explanation: "Sai vì lúc `CONNECT` chưa có message nào được tiêu thụ; đánh dấu ngay khi gửi thuộc chế độ `auto`."
+          - id: C
+            answer: "Client xác nhận dồn toàn bộ message cùng subscription"
+            explanation: "Sai vì xác nhận tích lũy (cumulative ack) cho mọi message trước đó là hành vi của chế độ `client`, không phải `client-individual`."
+          - id: D
+            answer: "Client xác nhận riêng từng message đã nhận"
+            explanation: "Đúng vì trong chế độ `ack:client-individual`, mỗi frame `ACK` (hoặc `NACK`) mà client gửi lên chỉ xác nhận đúng một message cụ thể đó mà không tự động ack các message trước nó."
+        correctAnswerId: D
+      - index: 13
+        question: "STOMP heart-beat giữa client và server giúp kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra kết nối khi không có message nghiệp vụ"
+            explanation: "Đúng vì phần tử `heart-beat: cx,cy` thương lượng lúc `CONNECT`/`CONNECTED` yêu cầu hai bên gửi khung nhịp tim định kỳ (dòng trống EOL) khi rảnh để phát hiện sớm kết nối chết."
+          - id: B
+            answer: "Độ tin cậy của việc ghi message vào bộ lưu broker"
+            explanation: "Sai vì STOMP heart-beat chỉ giữ và giám sát sức khỏe kết nối TCP, không xác nhận persistence của broker."
+          - id: C
+            answer: "Kiểm tra quyền destination theo tín hiệu heartbeat"
+            explanation: "Sai vì kiểm tra quyền thực hiện khi xử lý `CONNECT`/`SUBSCRIBE`/`SEND`, không thông qua frame heartbeat."
+          - id: D
+            answer: "Khả năng tương thích của payload JSON giữa hai bên"
+            explanation: "Sai vì heartbeat không mang payload JSON nghiệp vụ."
+        correctAnswerId: A
+      - index: 14
+        question: "Trong STOMP, receipt header thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu server phát lại bản tin theo receipt ID"
+            explanation: "Sai vì `receipt` chỉ là xác nhận đã xử lý frame tương ứng, không phải cơ chế yêu cầu replay lịch sử tin nhắn."
+          - id: B
+            answer: "Yêu cầu cấp thêm thời gian sống của cookie đăng nhập"
+            explanation: "Sai vì `receipt` thuộc giao thức STOMP ở mức frame, không gia hạn cookie HTTP."
+          - id: C
+            answer: "Yêu cầu broker xác nhận đã xem message trên giao diện"
+            explanation: "Sai vì đây không phải trạng thái 'đã xem' của người dùng trên giao diện mà là biên nhận giao thức ở server/broker."
+          - id: D
+            answer: "Yêu cầu biên nhận khi server xử lý frame"
+            explanation: "Đúng vì khi client gắn header `receipt: <id>` vào một frame (như `SUBSCRIBE`, `SEND`, `DISCONNECT`), server sẽ trả lại frame `RECEIPT` chứa `receipt-id: <id>` sau khi xử lý xong frame đó."
+        correctAnswerId: D
+  - groupID: 6
+    groupName: "Bảo mật WebSocket: Origin, Xác thực, Phân quyền và Giới hạn Tải"
+    questions:
+      - index: 0
+        question: "Trong ứng dụng Spring WebSocket, kiểm tra Origin khi handshake chủ yếu nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm chứng nội dung frame đã mã hóa qua TLS"
+            explanation: "Sai vì kiểm tra `Origin` đọc HTTP header lúc handshake để xác định trang web nguồn, không kiểm tra mã hóa TLS."
+          - id: B
+            answer: "Giới hạn những trang web được phép mở kết nối"
+            explanation: "Đúng vì trình duyệt không tự chặn mở WebSocket chéo miền bằng Same-Origin Policy; server phải kiểm tra `Origin` (qua `setAllowedOrigins`/`setAllowedOriginPatterns`) để chặn Cross-Site WebSocket Hijacking."
+          - id: C
+            answer: "Kiểm tra mỗi tài khoản thuộc phòng chat nào"
+            explanation: "Sai vì `Origin` chỉ cho biết domain trang web khởi tạo kết nối, không chứa thông tin phân quyền theo phòng chat của tài khoản."
+          - id: D
+            answer: "Xác nhận message sẽ được lưu đúng một lần"
+            explanation: "Sai vì kiểm tra `Origin` là lớp bảo mật nguồn web, không liên quan đến ngữ nghĩa giao nhận message."
+        correctAnswerId: B
+      - index: 1
+        question: "Điểm cần lưu ý khi áp dụng CORS cho WebSocket trên browser là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CORS được sử dụng để xác thực broker STOMP"
+            explanation: "Sai vì CORS là cơ chế kiểm soát nguồn web trên trình duyệt, không xác thực kết nối tới STOMP broker."
+          - id: B
+            answer: "Browser gửi preflight OPTIONS trước WebSocket handshake"
+            explanation: "Sai vì trình duyệt gửi thẳng `GET` WebSocket Upgrade kèm header `Origin` mà không gửi CORS preflight `OPTIONS` như `fetch`/XHR."
+          - id: C
+            answer: "Kiểm tra Origin tại WebSocket handshake riêng biệt"
+            explanation: "Đúng vì cơ chế CORS thông thường (`Access-Control-Allow-Origin`) không tự bảo vệ WebSocket; server bắt buộc phải tự kiểm tra header `Origin` ngay tại bước WebSocket handshake."
+          - id: D
+            answer: "CORS cho biết mỗi message thuộc tenant nào"
+            explanation: "Sai vì thông tin tenant thuộc xác thực/ủy quyền nghiệp vụ, không do CORS quyết định."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi WebSocket sử dụng cookie đăng nhập, biện pháp nào giúp giảm nguy cơ truy cập chéo origin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt tên topic theo user rồi tin vào định tuyến client"
+            explanation: "Sai vì đặt tên topic theo user mà không xác thực và phân quyền phía server vẫn dễ bị trang web độc hại lợi dụng cookie tự động gửi kèm để kết nối."
+          - id: B
+            answer: "Kéo dài thời gian sống của cookie để tránh đổi phiên"
+            explanation: "Sai vì kéo dài thời gian sống cookie không chống lại tấn công CSWSH mà còn làm tăng rủi ro nếu cookie bị lộ."
+          - id: C
+            answer: "Xác thực qua cookie rồi bỏ kiểm tra Origin tại handshake"
+            explanation: "Sai vì khi dùng cookie, trình duyệt tự đính kèm cookie vào mọi WebSocket handshake kể cả từ trang web độc hại; bỏ kiểm tra `Origin` sẽ mở toang lỗ hổng CSWSH."
+          - id: D
+            answer: "Kiểm tra Origin cùng xác thực và phân quyền session"
+            explanation: "Đúng vì xác thực danh tính kết hợp whitelist `Origin` tại handshake (cùng cờ `SameSite` cho cookie và kiểm tra quyền từng thao tác) ngăn hiệu quả Cross-Site WebSocket Hijacking."
+        correctAnswerId: D
+      - index: 3
+        question: "Cách nào bảo vệ dữ liệu WebSocket khi truyền qua mạng Internet?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng ws kết hợp đổi tên đường dẫn endpoint thường xuyên"
+            explanation: "Sai vì `ws://` truyền bản rõ nên mọi thiết bị mạng trung gian vẫn đọc và sửa được toàn bộ dữ liệu dù đường dẫn là gì."
+          - id: B
+            answer: "Dùng frame masking thay cho cơ chế xác thực TLS"
+            explanation: "Sai vì masking XOR khóa đi kèm ngay trong frame, hoàn toàn không mã hóa bảo mật dữ liệu."
+          - id: C
+            answer: "Dùng STOMP CONNECT thay việc mã hóa kết nối TLS"
+            explanation: "Sai vì frame `CONNECT` của STOMP truyền ở dạng văn bản rõ nếu không nằm trên lớp mã hóa TLS."
+          - id: D
+            answer: "Dùng kết nối wss cùng TLS và chứng chỉ server hợp lệ"
+            explanation: "Đúng vì `wss://` mã hóa toàn bộ luồng dữ liệu đầu cuối bằng TLS và xác minh chứng chỉ số giúp chống nghe lén và tấn công xen giữa (MITM)."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong trình duyệt, WebSocket constructor gốc có giới hạn nào đáng chú ý với token?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không cho đặt tùy ý HTTP Authorization header"
+            explanation: "Đúng vì API `new WebSocket(url, protocols)` của trình duyệt không hỗ trợ truyền đối số để gắn HTTP header tùy chỉnh như `Authorization: Bearer ...` trong request handshake."
+          - id: B
+            answer: "Không hỗ trợ dùng cookie phiên trong HTTP handshake"
+            explanation: "Sai vì trình duyệt vẫn tự động gửi cookie hợp lệ (cùng domain/chính sách `SameSite`) trong HTTP Upgrade handshake."
+          - id: C
+            answer: "Không hỗ trợ thương lượng subprotocol qua constructor"
+            explanation: "Sai vì tham số thứ hai của `new WebSocket(url, protocols)` chính là nơi truyền danh sách subprotocol (`Sec-WebSocket-Protocol`)."
+          - id: D
+            answer: "Không hỗ trợ truyền token tạm thời trong URL kết nối"
+            explanation: "Sai vì vẫn truyền được trong URL (dù cần tránh lộ token dài hạn qua log bằng cách dùng ticket ngắn hạn dùng một lần hoặc gửi ở STOMP `CONNECT`)."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi người dùng kết nối được WebSocket nhưng gửi lệnh tới phòng không có quyền, server nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra quyền ở bước Close frame của session"
+            explanation: "Sai vì Close frame chỉ diễn ra lúc ngắt kết nối, khi đó lệnh trái phép đã bị xử lý mất rồi."
+          - id: B
+            answer: "Để client lọc room sau khi server broadcast message"
+            explanation: "Sai vì nếu server broadcast dữ liệu nhạy cảm xuống rồi nhờ client tự lọc thì người dùng xấu chỉ cần đọc network traffic là lấy được toàn bộ dữ liệu."
+          - id: C
+            answer: "Kiểm tra quyền ở message và từ chối lệnh trái phép"
+            explanation: "Đúng vì kết nối WebSocket sống lâu dài nên server phải kiểm tra quyền (qua `ChannelInterceptor` với STOMP `SUBSCRIBE`/`SEND` hoặc trong handler) ở cấp độ từng thông điệp/đích đến."
+          - id: D
+            answer: "Dựa vào handshake và xử lý message mà không kiểm tra quyền"
+            explanation: "Sai vì xác thực ở handshake chỉ biết được người dùng là ai, không kiểm soát được họ có quyền vào từng room/resource cụ thể hay không."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong hệ thống nhiều tenant, việc định tuyến broadcast qua WebSocket cần tuân thủ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa vào tenant tự khai rồi gửi vào kênh dùng chung"
+            explanation: "Sai vì tin vào tenant do client tự khai báo hoặc phát qua kênh dùng chung dễ gây lộ dữ liệu chéo giữa các tenant."
+          - id: B
+            answer: "Chỉ gửi tới session đã được cấp quyền thuộc đúng tenant"
+            explanation: "Đúng vì server phải xác định `tenantId` từ thông tin xác thực tin cậy gắn với session và chỉ cho phép đăng ký/nhận thông điệp trong đúng phạm vi tenant đó."
+          - id: C
+            answer: "Dựa vào message ID thay cho kiểm tra tenant"
+            explanation: "Sai vì `messageId` chỉ định danh thông điệp chứ không thể hiện quyền truy cập dữ liệu theo tenant."
+          - id: D
+            answer: "Dựa riêng vào URL handshake để phân tách quyền"
+            explanation: "Sai vì URL handshake có thể bị client thay đổi tùy ý; vẫn phải xác minh quyền thuộc tenant trên session đã xác thực."
+        correctAnswerId: B
+      - index: 7
+        question: "Để giảm nguy cơ quá tải do client gửi nhiều message WebSocket, nên áp dụng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng timeout nhận message ở tất cả session đang mở"
+            explanation: "Sai vì tăng timeout không chặn được luồng spam message từ một client độc hại."
+          - id: B
+            answer: "Giới hạn tốc độ và kích thước message theo session"
+            explanation: "Đúng vì cấu hình `maxTextMessageBufferSize` / `messageSizeLimit` và áp dụng rate limit theo session/user giúp chặn lạm dụng băng thông, bộ nhớ và CPU server."
+          - id: C
+            answer: "Tăng tần suất heartbeat nhằm theo dõi tải client"
+            explanation: "Sai vì gửi heartbeat dày đặc hơn chỉ tăng thêm lưu lượng mạng chứ không chặn được spam từ client."
+          - id: D
+            answer: "Giảm tần suất trả Pong khi client gửi quá nhanh"
+            explanation: "Sai vì vi phạm quy tắc phản hồi Ping/Pong chuẩn của RFC 6455 không ngăn được client tiếp tục đẩy data frame vào server."
+        correctAnswerId: B
+      - index: 8
+        question: "Nếu ứng dụng hiển thị nội dung chat từ WebSocket, biện pháp nào giúp chống XSS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Escape hoặc sanitize nội dung trước khi render ra DOM"
+            explanation: "Đúng vì dữ liệu từ WebSocket vẫn là untrusted user input; cần render dưới dạng text an toàn (`textContent`), escape HTML hoặc sanitize kỹ trước khi đưa vào DOM."
+          - id: B
+            answer: "Dựa vào Origin header để xác minh HTML an toàn"
+            explanation: "Sai vì người dùng hợp lệ đăng nhập đúng trang web vẫn có thể gõ chuỗi `<script>...` vào tin nhắn chat."
+          - id: C
+            answer: "Dựa vào TLS để xác minh nội dung HTML an toàn"
+            explanation: "Sai vì TLS chỉ bảo vệ gói tin không bị sửa trên đường truyền chứ không lọc mã độc XSS do client gửi."
+          - id: D
+            answer: "Chỉ giới hạn kích thước frame từ message broker"
+            explanation: "Sai vì payload XSS hoàn toàn có thể chỉ dài vài chục byte, vượt qua giới hạn kích thước dễ dàng."
+        correctAnswerId: A
+  - groupID: 7
+    groupName: "Reconnect, Mở rộng Nhiều Node và Quản lý Trạng thái"
+    questions:
+      - index: 0
+        question: "Khi thiết kế reconnect cho WebSocket sau lỗi mạng, chiến lược nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng vĩnh viễn khả năng kết nối sau lỗi đầu tiên"
+            explanation: "Sai vì sự cố mạng tạm thời rất phổ biến; không reconnect sẽ làm người dùng mất hoàn toàn tính năng thời gian thực."
+          - id: B
+            answer: "Thực hiện retry liên tục không có giới hạn thời gian"
+            explanation: "Sai vì dội liên tục không nghỉ khi server đang khởi động lại sẽ gây bão kết nối (thundering herd) đánh sập server."
+          - id: C
+            answer: "Retry theo backoff lũy thừa có jitter"
+            explanation: "Đúng vì exponential backoff giãn thời gian giữa các lần kết nối lại (có ngưỡng trần) kết hợp jitter ngẫu nhiên phân tán tải handshake đều theo thời gian khi hàng nghìn client mất mạng cùng lúc."
+          - id: D
+            answer: "Giữ socket đã CLOSED và tiếp tục gọi send"
+            explanation: "Sai vì socket ở trạng thái `CLOSED` không thể dùng để gửi dữ liệu hay tự mở lại kết nối."
+        correctAnswerId: C
+      - index: 1
+        question: "Nếu client mất kết nối và bỏ lỡ cập nhật quan trọng, cơ chế nào giúp đồng bộ lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo session mới nhưng giữ nguyên dữ liệu đang hiển thị"
+            explanation: "Sai vì nếu chỉ mở session mới mà không truy vấn bù, dữ liệu phát sinh trong lúc mất mạng sẽ bị thiếu vĩnh viễn trên giao diện."
+          - id: B
+            answer: "Dùng Close frame để chuyển yêu cầu replay tới broker"
+            explanation: "Sai vì Close frame chỉ mang mã đóng kết nối tối đa 125 byte lúc kết thúc phiên cũ, không dùng để lấy dữ liệu bù."
+          - id: C
+            answer: "Dựa vào session ID mới để suy ra các message còn thiếu"
+            explanation: "Sai vì `sessionId` mới là định danh ngẫu nhiên của kết nối mới, không cho biết client đã nhận tới sự kiện nào ở phiên trước."
+          - id: D
+            answer: "Dùng sequence hoặc cursor để lấy phần dữ liệu bị thiếu"
+            explanation: "Đúng vì client ghi nhớ `lastSequence`/`cursor` đã nhận và khi kết nối lại sẽ gọi API/yêu cầu đồng bộ phần delta từ mốc đó trở đi (hoặc tải lại snapshot nếu quá cũ)."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi client nhận lại một cập nhật đã xử lý sau reconnect, nên áp dụng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ kiểm tra trùng nếu kết nối mới đã xác thực"
+            explanation: "Sai vì kết nối mới đã xác thực vẫn có thể nhận chồng lấn dữ liệu giữa snapshot/replay và luồng sự kiện trực tiếp."
+          - id: B
+            answer: "Dedupe bằng event ID hoặc version nghiệp vụ"
+            explanation: "Đúng vì theo dõi tập `eventId` đã xử lý hoặc so sánh `version`/`sequence` tăng dần giúp client bỏ qua bản tin trùng hoặc cũ hơn trạng thái hiện tại."
+          - id: C
+            answer: "Áp dụng lại cập nhật theo thứ tự nhận mới nhất"
+            explanation: "Sai vì áp dụng lặp lại một sự kiện (như cộng tin nhắn hoặc tăng số đếm) sẽ gây trùng lặp dữ liệu trên UI."
+          - id: D
+            answer: "Thay đổi destination để tránh sự kiện đã nhận"
+            explanation: "Sai vì đổi destination khiến client không còn nhận được luồng sự kiện chuẩn của kênh đó nữa."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong cụm WebSocket nhiều node, vì sao sticky session không đủ để phân phối message tới mọi client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sticky session sao chép registry khi client đổi node"
+            explanation: "Sai vì sticky session chỉ là quy tắc định tuyến ở load balancer giữ kết nối về cùng một node, không tự sao chép dữ liệu bộ nhớ giữa các node."
+          - id: B
+            answer: "Sticky session tự phát lại message sau reconnect"
+            explanation: "Sai vì load balancer không lưu trữ hay phát lại message ứng dụng."
+          - id: C
+            answer: "Session ở nhiều node vẫn cần kênh chia sẻ sự kiện"
+            explanation: "Đúng vì khi người dùng A kết nối ở node 1 gửi tin cho người dùng B đang kết nối ở node 2, sticky session không giúp tin nhắn tự nhảy từ node 1 sang node 2 nếu thiếu kênh pub/sub hoặc broker chung."
+          - id: D
+            answer: "Sticky session tạo một hàng đợi message bền vững"
+            explanation: "Sai vì sticky session không tạo ra hàng đợi lưu trữ message nào."
+        correctAnswerId: C
+      - index: 4
+        question: "Giải pháp nào thường giúp nhiều node WebSocket cùng phát thông báo từ một nguồn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng HTTP Upgrade để replicate session sang node khác"
+            explanation: "Sai vì kết nối TCP/WebSocket nằm giữ cố định tại một node cụ thể, không thể nhân bản socket đang sống qua HTTP Upgrade."
+          - id: B
+            answer: "Dùng cookie phiên để trực tiếp truyền message giữa node"
+            explanation: "Sai vì cookie chỉ đi qua lại giữa trình duyệt và server trong HTTP request, không phải kênh truyền tin liên node phía backend."
+          - id: C
+            answer: "Dùng broker pub-sub phân phối sự kiện giữa node"
+            explanation: "Đúng vì khi một nguồn phát sự kiện lên broker pub-sub chung (như Redis Pub/Sub, RabbitMQ, Kafka), mọi node WebSocket đều nhận được sự kiện để đẩy tới các session đang kết nối tại node mình."
+          - id: D
+            answer: "Dùng biến static cục bộ để chia sẻ message giữa node"
+            explanation: "Sai vì biến `static` chỉ tồn tại bên trong bộ nhớ của một tiến trình JVM đơn lẻ."
+        correctAnswerId: C
+      - index: 5
+        question: "Để quản lý danh sách người dùng đang online qua nhiều node, nên kết hợp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trạng thái presence chỉ được cập nhật lúc HTTP GET"
+            explanation: "Sai vì trạng thái kết nối WebSocket thay đổi liên tục theo thời gian thực khi mở/đóng/rớt mạng, không thể chỉ dựa vào HTTP `GET`."
+          - id: B
+            answer: "Trạng thái presence lưu vào header của từng message"
+            explanation: "Sai vì header trên từng message chỉ gắn với một lượt gửi đơn lẻ, không lưu danh sách người dùng đang online toàn cụm."
+          - id: C
+            answer: "Trạng thái presence chỉ lưu trong memory từng browser"
+            explanation: "Sai vì từng trình duyệt không biết trạng thái kết nối của toàn bộ người dùng khác trên hệ thống."
+          - id: D
+            answer: "Lưu trạng thái presence trong kho chia sẻ với TTL và heartbeat"
+            explanation: "Đúng vì ghi nhận phiên/user online vào kho tập trung (như Redis) kèm TTL tự hết hạn được gia hạn bằng heartbeat giúp các node cùng đọc chính xác và tự dọn khi một node sập đột ngột."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi client tiêu thụ quá chậm, cơ chế nào giảm rủi ro cạn bộ nhớ tại server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng tần suất Ping thay cho kiểm soát buffer"
+            explanation: "Sai vì gửi thêm Ping không giải phóng được bộ nhớ đang bị chiếm dụng bởi hàng đợi message gửi chưa truyền xong."
+          - id: B
+            answer: "Tăng timeout nhưng giữ nguyên buffer không giới hạn"
+            explanation: "Sai vì giữ buffer không giới hạn chỉ làm bộ nhớ heap server tiếp tục phình to tới khi OOM."
+          - id: C
+            answer: "Giới hạn queue gửi và xử lý riêng client chậm"
+            explanation: "Đúng vì đặt ngưỡng tối đa cho hàng đợi gửi (`sendBufferSizeLimit`, `sendTimeLimit` trong Spring) và chủ động loại bỏ bớt bản tin cũ (drop/conflate) hoặc ngắt kết nối client quá chậm giúp bảo vệ toàn server."
+          - id: D
+            answer: "Mở rộng queue gửi không giới hạn cho từng client"
+            explanation: "Sai vì một vài client mạng chậm hoặc treo sẽ làm cạn sạch RAM của server nếu buffer gửi không có trần."
+        correctAnswerId: C
+      - index: 7
+        question: "Về thứ tự các frame trong một kết nối WebSocket, phát biểu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client reconnect sẽ nhận lại toàn bộ message cũ"
+            explanation: "Sai vì giao thức WebSocket không tự động lưu trữ hay phát lại dữ liệu cũ khi mở kết nối mới."
+          - id: B
+            answer: "Các frame được nhận theo thứ tự gửi trên cùng kết nối"
+            explanation: "Đúng vì WebSocket chạy trên một luồng TCP đơn có bảo đảm thứ tự byte nên các frame được bên kia nhận đúng theo thứ tự đã ghi vào socket (nếu không bị nhiều luồng ghi đan xen lỗi)."
+          - id: C
+            answer: "Các node xử lý event theo thứ tự nhận chung của cụm"
+            explanation: "Sai vì các node chạy độc lập trên nhiều máy có độ trễ mạng và tốc độ xử lý khác nhau."
+          - id: D
+            answer: "Broker duy trì thứ tự message qua các topic khác nhau"
+            explanation: "Sai vì hầu hết broker không bảo đảm thứ tự toàn cục xuyên nhiều topic độc lập."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi triển khai bản mới khiến nhiều kết nối WebSocket phải đóng, cách nào giảm gián đoạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Duy trì session cũ trong bộ nhớ của node đã dừng"
+            explanation: "Sai vì khi tiến trình node dừng lại thì bộ nhớ và các socket TCP của nó đều bị hệ điều hành thu hồi."
+          - id: B
+            answer: "Đóng đồng loạt rồi retry không có backoff"
+            explanation: "Sai vì đóng đồng loạt kèm retry ngay lập tức sẽ tạo cơn bão reconnect làm quá tải các node mới vừa khởi động."
+          - id: C
+            answer: "Đóng có kiểm soát và cho client reconnect có backoff"
+            explanation: "Đúng vì server thực hiện graceful shutdown (ngừng nhận mới, gửi Close frame `1001` theo đợt nếu cần) kết hợp client tự reconnect với exponential backoff và jitter giúp chuyển phiên êm mượt."
+          - id: D
+            answer: "Đợi client tự phát hiện lỗi rồi ngừng reconnect"
+            explanation: "Sai vì ngừng reconnect sẽ khiến người dùng mất kết nối hoàn toàn sau đợt triển khai."
+        correctAnswerId: C
+  - groupID: 8
+    groupName: "Kiểm thử, Giám sát và Độ tin cậy Vận hành WebSocket"
+    questions:
+      - index: 0
+        question: "Khi kiểm thử WebSocket handshake dùng HTTP/1.1, thao tác nào xác nhận nâng cấp thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra broker có lưu được message từ console"
+            explanation: "Sai vì kiểm tra broker lưu dữ liệu từ console không xác minh endpoint HTTP handshake WebSocket có hoạt động hay không."
+          - id: B
+            answer: "Kiểm tra database trả về đúng số bản ghi hiện có"
+            explanation: "Sai vì truy vấn số bản ghi trong database không kiểm chứng được quá trình bắt tay nâng cấp giao thức WebSocket."
+          - id: C
+            answer: "Thử kết nối, kiểm tra HTTP 101 và header Upgrade"
+            explanation: "Đúng vì một kết nối WebSocket HTTP/1.1 thành công phải nhận về mã `101 Switching Protocols`, header `Upgrade: websocket`, `Connection: Upgrade` và `Sec-WebSocket-Accept` hợp lệ."
+          - id: D
+            answer: "Kiểm tra server có trả dữ liệu từ HTTP GET không Upgrade"
+            explanation: "Sai vì một HTTP `GET` thường không có header Upgrade sẽ không kích hoạt đường dẫn xử lý WebSocket handshake."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi kiểm thử frame WebSocket bị phân mảnh, cần xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client tự đổi subprotocol sau mỗi continuation frame"
+            explanation: "Sai vì subprotocol cố định trong suốt phiên WebSocket và không thay đổi theo từng continuation frame."
+          - id: B
+            answer: "Server tái hợp payload thành message đúng thứ tự"
+            explanation: "Đúng vì khi client chia nhỏ một thông điệp thành frame đầu (`FIN=0`) và các continuation frame (`FIN=0` rồi `FIN=1`), server phải ghép đúng thứ tự để tái tạo trọn vẹn message ứng dụng."
+          - id: C
+            answer: "Server xử lý từng continuation frame thành một message"
+            explanation: "Sai vì xử lý rời rạc từng mảnh sẽ làm hỏng cấu trúc dữ liệu (như JSON bị cắt nửa chừng) trước khi nhận đủ đến `FIN=1`."
+          - id: D
+            answer: "Client thực hiện một HTTP handshake cho mỗi fragment"
+            explanation: "Sai vì mọi fragment của một message đều đi trên cùng kết nối WebSocket đã mở sau một lần handshake duy nhất."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong kiểm thử STOMP phân quyền, tình huống nào cần xác minh trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh giá latency của SUBSCRIBE sau khi mở WebSocket"
+            explanation: "Sai vì đo độ trễ thuộc kiểm thử hiệu năng, không chứng minh được người dùng trái phép có bị chặn hay không."
+          - id: B
+            answer: "Kiểm tra token tại handshake thay cho quyền SEND"
+            explanation: "Sai vì chỉ kiểm tra token lúc handshake không xác minh được quyền gửi (`SEND`) hoặc nhận (`SUBSCRIBE`) ở từng destination cụ thể."
+          - id: C
+            answer: "Chấp nhận quyền theo room do client khai báo"
+            explanation: "Sai vì tin theo khai báo của client là lỗi bảo mật nghiêm trọng chứ không phải trường hợp kiểm thử phân quyền đúng."
+          - id: D
+            answer: "User không được quyền bị từ chối SEND hoặc SUBSCRIBE"
+            explanation: "Đúng vì test phân quyền STOMP cần kiểm chứng thực tế rằng session đã xác thực nhưng không có quyền vào destination nhạy cảm phải bị chặn khi gửi `SUBSCRIBE` hoặc `SEND`."
+        correctAnswerId: D
+      - index: 3
+        question: "Kịch bản kiểm thử nào cho thấy reconnect và khôi phục dữ liệu hoạt động đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số Ping frame trong một kết nối khỏe mạnh"
+            explanation: "Sai vì gửi Ping khi kết nối vẫn khỏe mạnh không kiểm chứng được hành vi tự kết nối lại và đồng bộ dữ liệu bị hụt."
+          - id: B
+            answer: "Đóng tab rồi mở lại khi không có dữ liệu nào đổi"
+            explanation: "Sai vì nếu không có thay đổi nào phát sinh trong lúc mất kết nối thì không thể kiểm tra cơ chế lấy dữ liệu bỏ lỡ."
+          - id: C
+            answer: "Gửi nhiều message khi mạng ổn định, không ngắt"
+            explanation: "Sai vì test trên mạng ổn định không kích hoạt luồng reconnect hay đồng bộ bù delta."
+          - id: D
+            answer: "Ngắt mạng, kiểm tra client đồng bộ cập nhật bỏ lỡ"
+            explanation: "Đúng vì chủ động ngắt kết nối mạng của client, phát sinh thêm sự kiện ở server trong lúc ngắt, rồi nối mạng lại và kiểm tra client tự reconnect, lấy đủ dữ liệu thiếu và không trùng."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi đánh giá hiệu năng WebSocket, bộ chỉ số nào sát với năng lực thời gian thực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CPU trung bình, bộ nhớ heap và thời gian khởi động"
+            explanation: "Sai vì đây là các chỉ số tài nguyên hệ thống chung, không đo trực tiếp trải nghiệm thời gian thực hay độ ổn định kết nối của người dùng."
+          - id: B
+            answer: "Số kết nối, độ trễ message và lượt reconnect"
+            explanation: "Đúng vì số lượng kết nối đồng thời đang mở, độ trễ phân phối thông điệp (end-to-end latency) và tần suất ngắt/kết nối lại phản ánh trực tiếp năng lực phục vụ thời gian thực của hệ thống WebSocket."
+          - id: C
+            answer: "Số HTTP request, tải CPU và tổng dung lượng bộ nhớ"
+            explanation: "Sai vì WebSocket trao đổi dữ liệu qua frame liên tục sau một lần handshake chứ không đo bằng số HTTP request."
+          - id: D
+            answer: "Tổng request thành công, uptime và lịch triển khai"
+            explanation: "Sai vì các số liệu tổng hợp và lịch phát hành không đo được độ trễ truyền tin hay số phiên đồng thời."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi kiểm thử khả năng chịu tải của WebSocket server, kịch bản nào có giá trị nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo riêng tải CPU server khi chưa phát message"
+            explanation: "Sai vì không có lưu lượng message thì chưa kiểm tra được bộ đệm gửi, serialization, broker relay và khóa đồng bộ trên session."
+          - id: B
+            answer: "Đo nhiều handshake nhưng không duy trì kết nối"
+            explanation: "Sai vì đóng kết nối ngay sau handshake không mô phỏng được áp lực giữ hàng nghìn/vạn kết nối dài hạn và broadcast."
+          - id: C
+            answer: "Kết hợp nhiều kết nối mở với lưu lượng message thực tế"
+            explanation: "Đúng vì load test sát thực tế cần duy trì đồng thời lượng lớn kết nối đang mở, phát/nhận message với tần suất thực tế (kể cả kịch bản broadcast và reconnect) để đo ngưỡng nghẽn."
+          - id: D
+            answer: "Đo tải broker khi chưa có kết nối WebSocket"
+            explanation: "Sai vì đo riêng broker sẽ bỏ sót hoàn toàn tải quản lý session, thread và bộ đệm trên tầng WebSocket server."
+        correctAnswerId: C
+      - index: 6
+        question: "Để chẩn đoán mất thông điệp sau khi deploy nhiều node, thông tin nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Correlation ID cùng log phát, định tuyến và nhận message"
+            explanation: "Đúng vì gắn cùng một correlation/message ID xuyên suốt từ lúc publisher phát, qua broker/relay đến node giữ session đích và ghi log từng chặng giúp xác định chính xác thông điệp bị rơi ở khâu nào."
+          - id: B
+            answer: "Thống kê throughput tổng cộng và thời gian DB query"
+            explanation: "Sai vì các chỉ số tổng hợp không chỉ ra được một thông điệp cụ thể bị rớt ở node hay bước định tuyến nào."
+          - id: C
+            answer: "Tổng số lần reconnect và timeout ở load balancer"
+            explanation: "Sai vì thống kê tổng số lần reconnect/timeout chỉ cho dấu hiệu gián tiếp chứ không truy vết được hành trình từng thông điệp qua các node."
+          - id: D
+            answer: "Tổng số session đang mở trên các node của cụm"
+            explanation: "Sai vì chỉ biết số lượng session không giúp lần theo đường đi của một message bị thất lạc."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi một node WebSocket bị mất kết nối với broker, hành vi nào tăng độ tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi message như cũ và bỏ qua kết quả từ broker relay"
+            explanation: "Sai vì bỏ qua lỗi từ broker relay sẽ khiến message biến mất âm thầm mà không báo cho caller hay kích hoạt phục hồi."
+          - id: B
+            answer: "Gửi Close frame thay cho message chưa chuyển qua broker"
+            explanation: "Sai vì gửi Close frame chỉ ngắt kết nối client mà không có kế hoạch phát hiện lỗi relay, kiểm soát tải hay kết nối lại broker."
+          - id: C
+            answer: "Xác nhận thành công toàn bộ message dù chưa được chuyển"
+            explanation: "Sai vì báo thành công giả trong khi không thể gửi qua broker sẽ gây mất dữ liệu nghiêm trọng."
+          - id: D
+            answer: "Phát hiện lỗi, giới hạn gửi và khôi phục kết nối"
+            explanation: "Đúng vì node cần giám sát trạng thái kết nối tới broker relay (báo unavailability/tạm ngưng hoặc giới hạn lưu lượng gửi chờ) và tự động kết nối lại kèm đồng bộ lại subscription khi broker sẵn sàng."
+        correctAnswerId: D

@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc cốt lõi Kafka: Partition, Offset, Consumer Group và Retention"
+    questions:
+      - index: 0
+        question: "Trong Kafka, thứ tự các record được bảo đảm theo vị trí ghi ở phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữa các topic mà cùng một producer gửi dữ liệu"
+            explanation: "Sai vì các topic khác nhau có các partition log độc lập và có thể do nhiều broker khác nhau quản lý nên Kafka không bảo đảm thứ tự toàn cục giữa nhiều topic."
+          - id: B
+            answer: "Trên toàn cluster dựa vào timestamp của record"
+            explanation: "Sai vì timestamp có thể do producer tự gán (CreateTime) và có độ lệch đồng hồ giữa các client, nên Kafka không sắp thứ tự toàn cluster theo timestamp."
+          - id: C
+            answer: "Trong từng partition theo thứ tự offset của log"
+            explanation: "Đúng vì mỗi partition là một commit log chỉ nối thêm (append-only) có thứ tự chặt chẽ, các record mới ghi luôn nhận offset tăng dần tuần tự."
+          - id: D
+            answer: "Trên mọi partition của topic theo thời gian gửi"
+            explanation: "Sai vì khi một topic có nhiều partition, consumer đọc song song các partition không có bảo đảm tổng thể thứ tự giữa các partition khác nhau."
+        correctAnswerId: C
+      - index: 1
+        question: "Offset của record trong Kafka có ý nghĩa chính xác nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vị trí của record trong log của một partition"
+            explanation: "Đúng vì offset là số nguyên tuần tự bất biến được broker gán cho mỗi record bên trong riêng partition log đó."
+          - id: B
+            answer: "Mã định danh duy nhất của message ở mọi topic"
+            explanation: "Sai vì mỗi partition đánh số offset bắt đầu lại từ 0, nên các partition và các topic khác nhau đều có thể trùng giá trị offset."
+          - id: C
+            answer: "Số thứ tự toàn cluster của record vừa được nhận"
+            explanation: "Sai vì Kafka không duy trì bộ đếm thứ tự tập trung toàn cluster cho tất cả record; offset chỉ có ý nghĩa cục bộ trong từng partition."
+          - id: D
+            answer: "Thời điểm producer gửi record tới broker leader"
+            explanation: "Sai vì thông tin thời gian nằm ở trường timestamp của record, còn offset là chỉ số vị trí tuần tự trong partition log."
+        correctAnswerId: A
+      - index: 2
+        question: "Với một consumer group ổn định, một partition được gán xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một consumer bất kỳ ở mọi group được độc quyền đọc"
+            explanation: "Sai vì quyền đọc độc quyền chỉ áp dụng trong phạm vi nội bộ một consumer group; các group khác vẫn đọc song song cùng partition đó."
+          - id: B
+            answer: "Mọi consumer trong group đọc partition đó cùng lúc"
+            explanation: "Sai vì nếu nhiều consumer trong cùng một group đọc cùng một partition thì sẽ xử lý trùng dữ liệu và phá vỡ mô hình chia tải theo partition."
+          - id: C
+            answer: "Leader partition trực tiếp quyết định consumer nhận"
+            explanation: "Sai vì việc phân chia partition cho các consumer trong group do Group Coordinator và leader consumer (hoặc server-side assignor mới) thực hiện theo giao thức rebalance, không phải do partition leader tự chọn."
+          - id: D
+            answer: "Tối đa một consumer trong group nhận partition đó"
+            explanation: "Đúng vì trong cùng một consumer group, tại một thời điểm mỗi partition chỉ được gán cho duy nhất một consumer instance để tránh đọc trùng và giữ thứ tự xử lý."
+        correctAnswerId: D
+      - index: 3
+        question: "Một group có 6 consumer nhưng topic chỉ có 4 partition; tình trạng nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kafka tự tăng partition thành 6 để đủ consumer"
+            explanation: "Sai vì Kafka không tự động tăng số partition theo số lượng consumer đang chạy; thay đổi partition phải do quản trị viên hoặc cấu hình chủ động thực hiện."
+          - id: B
+            answer: "Producer bị chặn ghi vì group có dư consumer"
+            explanation: "Sai vì producer hoạt động tách biệt hoàn toàn với số lượng consumer trong một group, nên việc dư consumer không ảnh hưởng tới quá trình ghi."
+          - id: C
+            answer: "Có consumer không được gán partition của topic"
+            explanation: "Đúng vì tối đa chỉ 4 consumer trong group được gán 4 partition hiện có, nên 2 consumer dư sẽ ở trạng thái nhàn rỗi (idle) không nhận bản ghi nào."
+          - id: D
+            answer: "Mỗi partition được gán đồng thời cho hai consumer"
+            explanation: "Sai vì một consumer group không bao giờ gán cùng một partition cho nhiều hơn một consumer instance tại cùng thời điểm."
+        correctAnswerId: C
+      - index: 4
+        question: "Hai consumer group độc lập cùng subscribe một topic; cách đọc nào là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Group vào trước giữ độc quyền toàn bộ topic đó"
+            explanation: "Sai vì mô hình publish-subscribe của Kafka cho phép nhiều ứng dụng (nhiều consumer group khác nhau) cùng tiêu thụ một topic song song."
+          - id: B
+            answer: "Hai group chia chung một offset của từng partition"
+            explanation: "Sai vì offset được lưu tách biệt theo cặp `(group.id, topic, partition)` trong topic nội bộ `__consumer_offsets`, không dùng chung giữa các group."
+          - id: C
+            answer: "Group thứ hai chỉ đọc khi group thứ nhất dừng"
+            explanation: "Sai vì các consumer group đọc độc lập và đồng thời với tốc độ riêng mà không phụ thuộc vào trạng thái chạy hay dừng của group khác."
+          - id: D
+            answer: "Mỗi group quản lý offset và nhận dữ liệu độc lập"
+            explanation: "Đúng vì Kafka tách biệt vị trí committed offset theo từng `group.id`, cho phép mỗi group nhận bản sao đầy đủ các thông điệp của topic theo nhịp độ riêng."
+        correctAnswerId: D
+      - index: 5
+        question: "Consumer đã xử lý xong record tại offset 12; muốn lần sau đọc từ record tiếp theo, cần commit gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Commit offset 0 để xác nhận đã xử lý một batch"
+            explanation: "Sai vì commit offset 0 sẽ khiến consumer ở lần khởi động hoặc rebalance sau đọc lại từ đầu (offset 0) thay vì tiếp tục sau offset 12."
+          - id: B
+            answer: "Commit offset 13 là vị trí cần đọc tiếp theo"
+            explanation: "Đúng vì quy ước của Kafka consumer là committed offset biểu thị vị trí của record kế tiếp cần fetch (`lastProcessedOffset + 1`), tức 13."
+          - id: C
+            answer: "Commit offset 12 là record đã được xử lý xong"
+            explanation: "Sai vì nếu commit offset 12 thì khi khởi động lại consumer sẽ fetch bắt đầu từ chính offset 12 và xử lý lặp lại record này."
+          - id: D
+            answer: "Commit offset -1 để đánh dấu record vừa kết thúc"
+            explanation: "Sai vì offset hợp lệ trong Kafka là số nguyên không âm; commit -1 không phải vị trí đọc tiếp theo hợp lệ."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi group không có committed offset hợp lệ, `auto.offset.reset=earliest` có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa tất cả committed offset của group hiện tại"
+            explanation: "Sai vì `auto.offset.reset` chỉ kích hoạt khi chưa có committed offset hoặc offset hiện tại đã nằm ngoài phạm vi log hợp lệ, không dùng để xóa các offset đang hợp lệ."
+          - id: B
+            answer: "Đọc từ record vừa đến sau lúc consumer khởi động"
+            explanation: "Sai vì hành vi chỉ đọc các bản ghi mới phát sinh sau thời điểm khởi động tương ứng với cấu hình `auto.offset.reset=latest`."
+          - id: C
+            answer: "Bắt đầu đọc từ offset còn lưu sớm nhất"
+            explanation: "Đúng vì `earliest` đặt con trỏ đọc về log-start-offset hiện có trong partition (tức bản ghi cũ nhất vẫn còn được broker lưu giữ)."
+          - id: D
+            answer: "Bắt đầu ở offset 0 dù dữ liệu đã bị retention xóa"
+            explanation: "Sai vì nếu các segment chứa offset 0 đã bị retention xóa khỏi đĩa thì log-start-offset lớn hơn 0, consumer sẽ bắt đầu từ offset sớm nhất còn tồn tại."
+        correctAnswerId: C
+      - index: 7
+        question: "Một consumer group đọc chậm hơn thời gian retention; Kafka có đợi group xử lý xong trước khi xóa log?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, broker giữ mọi record đến khi tất cả group commit"
+            explanation: "Sai vì Kafka không ràng buộc xóa log theo tiến độ của consumer group; nếu đợi mọi group thì một consumer chết hoặc quên chạy sẽ làm đầy đĩa toàn cụm."
+          - id: B
+            answer: "Không, nhưng offset đã commit sẽ tự khôi phục dữ liệu"
+            explanation: "Sai vì `__consumer_offsets` chỉ lưu con số vị trí offset chứ không lưu bản sao nội dung record đã bị retention xóa."
+          - id: C
+            answer: "Không, retention chạy độc lập với tiến độ đọc của group"
+            explanation: "Đúng vì broker dọn segment theo cấu hình `retention.ms` hoặc `retention.bytes` bất kể consumer group đã đọc kịp hay chưa; group quá chậm sẽ mất dữ liệu cũ chưa đọc."
+          - id: D
+            answer: "Có, leader lưu log mãi nếu vẫn còn một group có lag"
+            explanation: "Sai vì leader vẫn xóa các segment quá hạn theo chính sách retention của topic ngay cả khi có consumer group bị lag lớn."
+        correctAnswerId: C
+      - index: 8
+        question: "Đối với topic có `cleanup.policy=compact`, mục tiêu chính của log compaction là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ duy nhất record của partition leader trong topic"
+            explanation: "Sai vì log compaction không liên quan tới việc loại bỏ follower replica hay chỉ giữ dữ liệu trên một leader."
+          - id: B
+            answer: "Giữ trạng thái gần nhất theo key trong phần log còn lại"
+            explanation: "Đúng vì log compaction loại bỏ các giá trị cũ hơn của cùng một key trong các log segment đã đóng, bảo đảm giữ lại ít nhất giá trị mới nhất cho mỗi key (hoặc tombstone trước khi hết hạn xóa)."
+          - id: C
+            answer: "Chỉ giữ các record thuộc cửa sổ thời gian gần nhất"
+            explanation: "Sai vì giữ dữ liệu theo khoảng thời gian gần nhất là cơ chế của `cleanup.policy=delete` với `retention.ms`, không phải `compact`."
+          - id: D
+            answer: "Xóa mọi record ngay sau khi consumer đã commit offset"
+            explanation: "Sai vì Kafka không xóa dữ liệu ngay khi consumer commit; compacted topic giữ lại bản ghi trạng thái mới nhất theo từng key cho nhiều consumer cùng tra cứu lại."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Producer phân vùng, Thứ tự, Replication và KRaft"
+    questions:
+      - index: 0
+        question: "Producer muốn các record cùng `orderId` có thứ tự ổn định; nên chọn partition như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi cùng key `orderId` qua partitioner nhất quán"
+            explanation: "Đúng vì partitioner mặc định hash key nhất quán (khi số partition không đổi) nên mọi record cùng `orderId` luôn đi vào cùng một partition và giữ đúng thứ tự offset."
+          - id: B
+            answer: "Đổi key ngẫu nhiên để cân bằng tải giữa các broker"
+            explanation: "Sai vì đổi key ngẫu nhiên sẽ phân tán các sự kiện của cùng một `orderId` sang nhiều partition khác nhau, làm mất thứ tự xử lý."
+          - id: C
+            answer: "Chia lần gửi xen kẽ giữa các partition của topic"
+            explanation: "Sai vì chia xen kẽ (round-robin) đưa các bản ghi cùng `orderId` vào các partition khác nhau khiến consumer đọc ra sai trình tự thời gian."
+          - id: D
+            answer: "Gắn timestamp hiện tại làm key cho mọi lần cập nhật"
+            explanation: "Sai vì mỗi lần gửi có timestamp khác nhau nên giá trị hash thay đổi liên tục, đẩy sự kiện cùng `orderId` sang các partition khác nhau."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi tăng số partition, điều gì cần lưu ý về cách hash key phân vùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi record cũ tự động di chuyển sang partition mới"
+            explanation: "Sai vì Kafka không tính lại hash và di chuyển dữ liệu lịch sử đang nằm ở các partition cũ sang partition mới."
+          - id: B
+            answer: "Offset cũ được đánh số lại để giữ thứ tự toàn topic"
+            explanation: "Sai vì offset đã ghi trong log là bất biến và không bao giờ được đánh số lại khi mở rộng số lượng partition."
+          - id: C
+            answer: "Partitioner vẫn tính key theo số partition trước khi tăng"
+            explanation: "Sai vì partitioner tính chỉ số partition theo phép chia lấy dư với tổng số partition hiện tại sau khi metadata được cập nhật."
+          - id: D
+            answer: "Key cũ có thể ánh xạ sang partition khác sau thay đổi"
+            explanation: "Đúng vì phép băm `hash(key) % numPartitions` thay đổi khi `numPartitions` tăng lên, làm record mới của cùng một key có thể rơi vào partition khác với record cũ."
+        correctAnswerId: D
+      - index: 2
+        question: "Nếu producer không idempotent và có nhiều request in-flight, retry có nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Record có thể đảo thứ tự khi batch trước được retry"
+            explanation: "Đúng vì khi `max.in.flight.requests.per.connection > 1` và `enable.idempotence=false`, batch 1 thất bại trong lúc batch 2 đã tới broker trước, sau đó batch 1 retry thành công sẽ ghi nằm sau batch 2."
+          - id: B
+            answer: "Broker sẽ ghi batch retry trước mọi batch gửi sau đó"
+            explanation: "Sai vì broker append dữ liệu theo thứ tự thực tế nhận được trên socket; nếu batch sau đã ghi xong thì batch retry đến sau chỉ có thể ghi ở offset lớn hơn."
+          - id: C
+            answer: "Retry chỉ có thể tạo bản ghi trùng, không đảo thứ tự"
+            explanation: "Sai vì ngoài nguy cơ ghi trùng khi ack bị mất, nhiều request in-flight không idempotent còn gây đảo thứ tự giữa các batch nối tiếp nhau."
+          - id: D
+            answer: "Offset luôn được giữ sẵn cho batch lỗi trước khi retry"
+            explanation: "Sai vì Kafka broker chỉ cấp phát offset tuần tự tại thời điểm append thành công vào log, không giữ chỗ offset trước cho batch bị lỗi."
+        correctAnswerId: A
+      - index: 3
+        question: "Với producer `acks=all`, điều kiện xác nhận ghi thành công phụ thuộc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Leader nhận xác nhận cần thiết từ các replica thuộc ISR"
+            explanation: "Đúng vì với `acks=all` (tương đương `-1`), partition leader chờ tất cả các replica đang nằm trong tập In-Sync Replicas (ISR) ghi nhận dữ liệu thành công trước khi phản hồi producer."
+          - id: B
+            answer: "Chỉ leader cần ghi vào cache là đủ cho mọi cấu hình"
+            explanation: "Sai vì hành vi chỉ chờ một mình leader ghi xong tương ứng với `acks=1`, không phải `acks=all`."
+          - id: C
+            answer: "Tất cả replica kể cả replica tụt hậu đều phải xác nhận"
+            explanation: "Sai vì nếu bắt buộc mọi replica kể cả nút đã chết hoặc bị loại khỏi ISR phải xác nhận thì hệ thống sẽ ngưng hoạt động; `acks=all` chỉ tính trên tập ISR."
+          - id: D
+            answer: "Tất cả consumer group phải commit record mới ghi"
+            explanation: "Sai vì cơ chế `acks` chỉ liên quan đến sao chép dữ liệu giữa producer và các broker replica, hoàn toàn độc lập với consumer group."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi producer dùng `acks=all`, cấu hình `min.insync.replicas=2` có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc mọi partition phải có đúng hai replica vật lý"
+            explanation: "Sai vì số lượng bản sao vật lý được quy định bởi `replication.factor` (thường là 3), còn `min.insync.replicas` quy định ngưỡng tối thiểu replica còn đồng bộ khi ghi."
+          - id: B
+            answer: "Đảm bảo consumer không đọc lại record đã xử lý"
+            explanation: "Sai vì việc đọc lại hay không do quản lý offset và xử lý phía consumer quyết định, không phải chức năng của `min.insync.replicas`."
+          - id: C
+            answer: "Yêu cầu ít nhất hai replica trong ISR cho phép ghi"
+            explanation: "Đúng vì nếu số replica trong ISR giảm xuống dưới 2 (ví dụ còn mỗi leader), broker sẽ từ chối yêu cầu `acks=all` bằng `NotEnoughReplicasException` để tránh nguy cơ mất dữ liệu."
+          - id: D
+            answer: "Bắt mỗi consumer group khởi chạy hai consumer"
+            explanation: "Sai vì `min.insync.replicas` là cấu hình phía broker/topic dành cho replication khi ghi, không điều khiển số lượng consumer instance."
+        correctAnswerId: C
+      - index: 5
+        question: "Khái niệm ISR của partition trong Kafka chỉ tập replica nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Những replica đang là leader của các topic khác"
+            explanation: "Sai vì ISR được xác định riêng cho từng partition dựa trên độ trễ sao chép của chính partition đó, không liên quan vai trò leader ở topic khác."
+          - id: B
+            answer: "Những replica được consumer nhóm làm offset storage"
+            explanation: "Sai vì consumer offset được lưu trong topic `__consumer_offsets`, không liên quan tới khái niệm In-Sync Replicas của từng partition dữ liệu."
+          - id: C
+            answer: "Những replica từng lưu dữ liệu nhưng hiện mất kết nối"
+            explanation: "Sai vì replica mất kết nối hoặc tụt hậu quá `replica.lag.time.max.ms` sẽ bị loại khỏi tập ISR chứ không nằm trong ISR."
+          - id: D
+            answer: "Những replica đang theo kịp leader theo tiêu chí của broker"
+            explanation: "Đúng vì In-Sync Replicas (ISR) bao gồm leader và các follower replica vẫn liên tục fetch và bắt kịp dữ liệu của leader trong ngưỡng `replica.lag.time.max.ms`."
+        correctAnswerId: D
+      - index: 6
+        question: "Một partition có replication factor bằng 3; số bản sao dữ liệu cấu hình là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một leader và một follower đang ở trạng thái ISR"
+            explanation: "Sai vì tổng cộng như vậy chỉ có 2 bản sao, tương ứng với replication factor bằng 2."
+          - id: B
+            answer: "Ba bản sao, gồm một leader và hai follower"
+            explanation: "Đúng vì `replication.factor=3` nghĩa là dữ liệu của partition được lưu thành tổng cộng 3 bản sao trên 3 broker khác nhau: 1 leader phục vụ đọc/ghi và 2 follower sao chép."
+          - id: C
+            answer: "Ba follower cùng với một leader của partition"
+            explanation: "Sai vì 3 follower cộng 1 leader sẽ thành tổng cộng 4 bản sao, tức replication factor bằng 4."
+          - id: D
+            answer: "Ba leader độc lập cùng ghi một log của partition"
+            explanation: "Sai vì trong Kafka mỗi partition tại một thời điểm chỉ có duy nhất một leader tiếp nhận ghi, không có đa leader cùng ghi một partition."
+        correctAnswerId: B
+      - index: 7
+        question: "Trong Kafka dùng KRaft, thành phần nào thay thế vai trò phối hợp metadata của ZooKeeper?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các consumer group lưu metadata ở local disk"
+            explanation: "Sai vì consumer group chỉ đọc metadata phân vùng từ broker chứ không phối hợp trạng thái cụm thay ZooKeeper."
+          - id: B
+            answer: "Các partition leader tự chọn client coordinator"
+            explanation: "Sai vì metadata toàn cụm (topic, partition, ISR, cấu hình) được quản lý tập trung qua log metadata chứ không do từng partition leader tự phối hợp rời rạc."
+          - id: C
+            answer: "Các task Kafka Connect lưu metadata riêng"
+            explanation: "Sai vì Kafka Connect là công cụ tích hợp dữ liệu chạy ngoài nhân broker, không đảm nhiệm quản lý metadata của cụm Kafka."
+          - id: D
+            answer: "Nhóm controller theo cơ chế Raft quorum"
+            explanation: "Đúng vì kiến trúc KRaft (Kafka Raft) tích hợp sẵn một quorum controller node quản lý topic nội bộ `__cluster_metadata` bằng thuật toán đồng thuận Raft, loại bỏ hoàn toàn ZooKeeper."
+        correctAnswerId: D
+      - index: 8
+        question: "Một KRaft controller quorum có ba voter; tối thiểu mấy voter cần hoạt động để có đa số?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ba voter vì mọi thay đổi đều đòi đồng thuận tuyệt đối"
+            explanation: "Sai vì giao thức Raft chỉ yêu cầu đa số quá bán `(N/2) + 1`, cho phép chịu lỗi mất 1 node trong quorum 3 voter mà vẫn ghi nhận metadata."
+          - id: B
+            answer: "Bốn voter vì còn phải tính thêm broker controller"
+            explanation: "Sai vì tổng số voter chỉ có 3, không thể đòi hỏi 4 voter hoạt động để tạo đa số."
+          - id: C
+            answer: "Hai voter để đạt quorum và tiếp tục quyết định"
+            explanation: "Đúng vì với `N = 3` voter trong Raft quorum, đa số tối thiểu là `floor(3 / 2) + 1 = 2` voter sống để bầu controller leader và cam kết metadata."
+          - id: D
+            answer: "Một voter vì chỉ cần controller leader còn sống"
+            explanation: "Sai vì nếu chỉ còn 1 trong 3 voter sống thì không thể đạt đa số (2/3), quorum bị mất và cụm không thể bầu leader mới hay ghi thay đổi metadata."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Ngữ nghĩa truyền tải, Idempotency và Giao dịch Kafka"
+    questions:
+      - index: 0
+        question: "Producer bật `enable.idempotence`; tác dụng cốt lõi trong phạm vi gửi Kafka là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm mọi DB bên ngoài chỉ nhận mỗi record một lần"
+            explanation: "Sai vì `enable.idempotence` chỉ chống ghi trùng ở tầng producer tới Kafka broker; tính duy nhất khi ghi vào DB ngoài phụ thuộc vào xử lý idempotent phía consumer."
+          - id: B
+            answer: "Bảo đảm consumer xử lý xong trước khi producer trả về"
+            explanation: "Sai vì producer nhận xác nhận ngay sau khi broker/ISR lưu xong record vào log, hoàn toàn bất đồng bộ với lúc consumer đọc và xử lý."
+          - id: C
+            answer: "Tránh ghi trùng do retry cùng producer sequence"
+            explanation: "Đúng vì khi bật idempotence, broker gán `ProducerId (PID)` và kiểm tra số thứ tự `SequenceNumber` cho từng partition, giúp loại bỏ bản ghi trùng và giữ nguyên thứ tự khi producer retry cùng một phiên."
+          - id: D
+            answer: "Ngăn mọi business event trùng giữa các lần triển khai"
+            explanation: "Sai vì khi ứng dụng producer khởi động lại tạo phiên mới không dùng transaction, `PID` mới sẽ được cấp nên broker không khử trùng các sự kiện nghiệp vụ bị ứng dụng tự gửi lại giữa hai lần chạy."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao xử lý at-least-once có thể tạo tác động nghiệp vụ lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer luôn commit trước khi chạy mã xử lý nghiệp vụ"
+            explanation: "Sai vì commit offset trước khi xử lý nghiệp vụ là mô hình at-most-once (dễ mất dữ liệu nếu crash), không phải at-least-once."
+          - id: B
+            answer: "Producer chỉ gửi record sau khi consumer commit offset"
+            explanation: "Sai vì producer gửi record độc lập trước khi consumer đọc và commit offset."
+          - id: C
+            answer: "Kafka tự xóa record khi có consumer group đọc một lần"
+            explanation: "Sai vì Kafka giữ record theo chính sách retention chứ không xóa ngay sau khi consumer đọc."
+          - id: D
+            answer: "Worker xử lý xong nhưng crash trước khi commit offset"
+            explanation: "Đúng vì trong mô hình at-least-once, consumer chỉ commit sau khi xử lý xong; nếu sập hoặc rebalance xảy ra giữa lúc đã tác động DB/API ngoài và trước khi kịp commit, lần đọc lại sau sẽ xử lý trùng record đó."
+        correctAnswerId: D
+      - index: 2
+        question: "Muốn đạt exactly-once cho quy trình đọc Kafka rồi ghi Kafka, nên phối hợp cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Transaction ghi output và commit offsets cùng một giao dịch"
+            explanation: "Đúng vì kết hợp transactional producer (ghi bản ghi đầu ra và gọi `sendOffsetsToTransaction` để commit offset đầu vào nguyên tử) cùng consumer cấu hình `isolation.level=read_committed` bảo đảm luồng consume-transform-produce đạt exactly-once."
+          - id: B
+            answer: "Gắn key duy nhất vào record và bỏ kiểm tra giao dịch"
+            explanation: "Sai vì broker Kafka không tự khử trùng theo business key khi ghi vào topic thông thường nếu thiếu cơ chế transaction hoặc xử lý deduplicate ở tầng đọc."
+          - id: C
+            answer: "Tắt retry producer và chạy một consumer cho mỗi topic"
+            explanation: "Sai vì tắt retry dễ làm mất bản ghi khi lỗi mạng tạm thời, còn chạy một consumer không ngăn được lặp dữ liệu khi crash trước lúc commit."
+          - id: D
+            answer: "Commit offsets trước rồi mới bắt đầu ghi record output"
+            explanation: "Sai vì commit trước khi ghi output dẫn tới nguy cơ mất dữ liệu (at-most-once) nếu ứng dụng sập trước khi ghi xong."
+        correctAnswerId: A
+      - index: 3
+        question: "Với Kafka transactional producer, `sendOffsetsToTransaction` được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa offsets cũ trước khi thực hiện transaction mới"
+            explanation: "Sai vì hàm này không xóa offset cũ mà đăng ký bước cập nhật committed offset mới vào cùng giao dịch đang mở."
+          - id: B
+            answer: "Ghi offsets đầu tiên vào header của mỗi record"
+            explanation: "Sai vì `sendOffsetsToTransaction` gửi thông tin offset tới Transaction Coordinator để commit vào `__consumer_offsets`, không nhét vào header của record."
+          - id: C
+            answer: "Gửi offsets tới tất cả consumer đang trong group"
+            explanation: "Sai vì offset được commit atomically vào topic `__consumer_offsets` thông qua Transaction Coordinator khi `commitTransaction()` thành công, không broadcast tới từng consumer."
+          - id: D
+            answer: "Gộp offsets đã xử lý vào transaction ghi output"
+            explanation: "Đúng vì `sendOffsetsToTransaction` liên kết thao tác commit offset của consumer với các bản ghi mà producer đang ghi ra topic đích trong cùng một transaction nguyên tử (cùng commit hoặc cùng abort)."
+        correctAnswerId: D
+      - index: 4
+        question: "Với `isolation.level=read_committed`, consumer Kafka sẽ nhận những record nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ record thuộc transaction, bỏ record do producer thường"
+            explanation: "Sai vì `read_committed` vẫn đọc bình thường các record không thuộc transaction (non-transactional) do producer thông thường gửi vào."
+          - id: B
+            answer: "Record thường và transaction đã commit, không nhận aborted"
+            explanation: "Đúng vì consumer ở chế độ `read_committed` trả về tất cả record không thuộc transaction và chỉ trả về record thuộc transaction sau khi marker `COMMIT` xuất hiện, đồng thời lọc bỏ các record của transaction đã `ABORT`."
+          - id: C
+            answer: "Consumer tự chốt transaction đang mở của producer khi poll"
+            explanation: "Sai vì consumer chỉ ở vai trò đọc và dừng trước Last Stable Offset (LSO) của transaction đang mở, không có quyền tự commit transaction thay cho producer."
+          - id: D
+            answer: "Đọc cả record chưa commit và aborted để giảm độ trễ đọc"
+            explanation: "Sai vì hành vi đọc toàn bộ bất kể trạng thái transaction là của chế độ mặc định `read_uncommitted`, không phải `read_committed`."
+        correctAnswerId: B
+      - index: 5
+        question: "Với Kafka transaction, dùng `transactional.id` nhất quán giúp xử lý producer cũ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Producer mới có thể fence phiên producer cũ cùng ID"
+            explanation: "Đúng vì khi producer mới gọi `initTransactions()` với cùng `transactional.id`, broker tăng `producer epoch` và từ chối mọi yêu cầu ghi/commit còn sót từ instance cũ (zombie fencing)."
+          - id: B
+            answer: "Mọi producer có cùng ID sẽ ghi song song an toàn"
+            explanation: "Sai vì một `transactional.id` chỉ đại diện cho một luồng ghi logic duy nhất tại một thời điểm; hai instance dùng chung một ID sẽ liên tục fence lẫn nhau."
+          - id: C
+            answer: "Broker chuyển transactional.id thành consumer group ID"
+            explanation: "Sai vì `transactional.id` dành riêng cho quản lý epoch và giao dịch của producer, tách biệt với `group.id` của consumer."
+          - id: D
+            answer: "Producer cũ giữ quyền ghi đến khi token tự hết hạn"
+            explanation: "Sai vì ngay khi instance mới khởi tạo transaction với cùng `transactional.id`, epoch mới được cấp và producer cũ bị chặn ngay lập tức bởi `ProducerFencedException`."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Hiệu năng Producer, Timeout và Cơ chế Rebalance Consumer"
+    questions:
+      - index: 0
+        question: "Khi tăng `linger.ms` cho producer, đánh đổi điển hình nào xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt broker đồng bộ thêm follower trước khi nhận data"
+            explanation: "Sai vì `linger.ms` là tham số gom batch phía bộ nhớ đệm của producer trước khi gửi qua mạng, không thay đổi chính sách replication của broker."
+          - id: B
+            answer: "Đổi retention topic để giữ record lâu hơn trên disk"
+            explanation: "Sai vì `linger.ms` chỉ tính bằng mili-giây ở producer client, không tác động tới thời gian lưu trữ log trên broker."
+          - id: C
+            answer: "Giảm dung lượng mỗi batch nhưng luôn giảm latency"
+            explanation: "Sai vì tăng `linger.ms` làm kích thước batch lớn hơn (tăng hiệu quả gom và nén) và có thể tăng độ trễ chờ gửi chứ không giảm kích thước batch hay giảm latency."
+          - id: D
+            answer: "Tăng cơ hội gom batch nhưng có thể tăng độ trễ gửi"
+            explanation: "Đúng vì producer chấp nhận chờ thêm tối đa `linger.ms` (khi batch chưa đầy `batch.size`) để gom nhiều record vào một request giúp tăng throughput và tỷ lệ nén, đổi lại tăng nhẹ độ trễ đầu-cuối."
+        correctAnswerId: D
+      - index: 1
+        question: "Producer bật nén record batch; đánh đổi tài nguyên nào thường gặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm băng thông và dung lượng đổi lấy CPU nén/giải nén"
+            explanation: "Đúng vì nén batch (`lz4`, `zstd`, `snappy`, `gzip`) giảm lượng byte truyền qua mạng và lưu trên đĩa broker, đổi lại tốn thêm chu kỳ CPU để nén ở producer và giải nén ở consumer (hoặc broker khi kiểm tra)."
+          - id: B
+            answer: "Giảm số replica cần đồng bộ mà vẫn giữ độ bền"
+            explanation: "Sai vì nén dữ liệu không làm thay đổi số bản sao `replication.factor` hay tập ISR cần đồng bộ."
+          - id: C
+            answer: "Giảm CPU trên cả hai phía nhưng luôn tăng băng thông"
+            explanation: "Sai vì nén luôn tốn thêm CPU (dù ít với `lz4`/`snappy`) và giúp giảm băng thông mạng chứ không làm tăng băng thông tiêu thụ."
+          - id: D
+            answer: "Giảm số partition topic mà không thay đổi throughput"
+            explanation: "Sai vì cấu hình `compression.type` của producer không làm thay đổi số partition được cấu hình trên topic."
+        correctAnswerId: A
+      - index: 2
+        question: "Consumer không gọi `poll()` trong thời gian vượt `max.poll.interval.ms`; hậu quả có thể là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Broker nới giới hạn poll khi consumer lag tăng cao"
+            explanation: "Sai vì broker và Group Coordinator không tự động nới lỏng ngưỡng `max.poll.interval.ms` khi lag tăng cao."
+          - id: B
+            answer: "Bị coi là không tiến triển và kích hoạt group rebalance"
+            explanation: "Đúng vì nếu consumer xử lý batch quá lâu và không gọi `poll()` lại trong khoảng `max.poll.interval.ms`, consumer sẽ chủ động rời nhóm (hoặc bị loại) và kích hoạt rebalance để giao partition cho thành viên khác."
+          - id: C
+            answer: "Consumer tự reset offset khi quá thời hạn xử lý một poll"
+            explanation: "Sai vì quá thời hạn `max.poll.interval.ms` dẫn đến bị loại khỏi group và rebalance chứ không tự kích hoạt reset offset; các bản ghi chưa commit sẽ được consumer mới xử lý lại."
+          - id: D
+            answer: "Group tiếp tục chờ cho đến khi consumer commit batch cũ"
+            explanation: "Sai vì mục đích của `max.poll.interval.ms` chính là phát hiện consumer bị kẹt/livelock để không làm treo cả partition chờ đợi vô hạn."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong classic consumer group protocol, `session.timeout.ms` liên quan trực tiếp đến điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn thời gian phải xử lý mọi record trong một poll"
+            explanation: "Sai vì giới hạn thời gian xử lý giữa hai lần gọi `poll()` được kiểm soát bởi `max.poll.interval.ms`, tách biệt với luồng heartbeat nền."
+          - id: B
+            answer: "Thời hạn record được giữ trong commit log của topic"
+            explanation: "Sai vì thời gian giữ record trên broker do cấu hình `retention.ms` quy định, không phải `session.timeout.ms`."
+          - id: C
+            answer: "Thời gian chờ heartbeat trước khi coi member đã mất"
+            explanation: "Đúng vì trong giao thức classic, nếu Group Coordinator không nhận được heartbeat từ consumer trong suốt khoảng `session.timeout.ms`, thành viên đó bị coi là đã chết và kích hoạt rebalance."
+          - id: D
+            answer: "Thời gian broker chờ các follower xác nhận acks=all"
+            explanation: "Sai vì ngưỡng timeout phía producer ghi dữ liệu liên quan đến `request.timeout.ms`/`delivery.timeout.ms` và `replica.lag.time.max.ms`, không phải `session.timeout.ms`."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi cấu hình `group.instance.id` cho consumer, mục đích chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ danh tính thành viên tĩnh để hạn chế rebalance thừa"
+            explanation: "Đúng vì kích hoạt Static Membership qua `group.instance.id` giúp consumer khởi động lại nhanh (như rolling deploy trong hạn `session.timeout.ms`) giữ nguyên phân vùng được gán trước đó mà không gây rebalance toàn nhóm."
+          - id: B
+            answer: "Cố định partition leader cho consumer được chỉ định"
+            explanation: "Sai vì partition leader nằm trên Kafka broker và được bầu theo ISR/controller, không phụ thuộc `group.instance.id` của consumer."
+          - id: C
+            answer: "Ép tất cả consumer nhận chung một danh sách partition"
+            explanation: "Sai vì các consumer trong cùng một group vẫn chia nhau các partition riêng biệt chứ không nhận chung cùng một danh sách."
+          - id: D
+            answer: "Ghi offset vào instance local để không cần Kafka broker"
+            explanation: "Sai vì offset của consumer group vẫn được quản lý bởi Group Coordinator trong `__consumer_offsets` trên Kafka cluster."
+        correctAnswerId: A
+      - index: 5
+        question: "So với eager rebalance, cooperative rebalance nhằm giảm gián đoạn bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đồng bộ các producer transaction trước khi group chạy"
+            explanation: "Sai vì rebalance chỉ phân phối lại quyền đọc partition giữa các consumer trong group, không đồng bộ transaction của producer."
+          - id: B
+            answer: "Xóa toàn bộ offset và để mọi consumer đọc lại từ đầu"
+            explanation: "Sai vì cả eager và cooperative rebalance đều giữ nguyên committed offset để tiếp tục đọc, không xóa offset."
+          - id: C
+            answer: "Không cho consumer mới tham gia khi có consumer cũ"
+            explanation: "Sai vì cooperative rebalance vẫn cho phép consumer mới tham gia để mở rộng tải nhưng hạn chế làm gián đoạn các partition không đổi chủ."
+          - id: D
+            answer: "Di chuyển dần partition cần đổi thay vì thu hồi tất cả"
+            explanation: "Đúng vì cooperative sticky assignor chỉ thu hồi và gán lại đúng những partition cần chuyển sang consumer khác qua nhiều vòng, giúp các partition không đổi chủ vẫn được đọc liên tục (tránh stop-the-world)."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Spring Kafka, Xử lý lỗi, Kafka Connect, Streams và Giám sát"
+    questions:
+      - index: 0
+        question: "Trong Spring Kafka, annotation nào khai báo topic subscribe trực tiếp trên method listener?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@SendTo` đăng ký method làm listener trên topic"
+            explanation: "Sai vì `@SendTo` dùng để chuyển tiếp giá trị trả về của method listener sang một topic phản hồi khác, không dùng để đăng ký lắng nghe topic đầu vào."
+          - id: B
+            answer: "`@KafkaListener` gắn method nhận record của consumer"
+            explanation: "Đúng vì `@KafkaListener(topics = \"...\", groupId = \"...\")` gắn trực tiếp trên phương thức để đăng ký container consumer nhận record từ các topic chỉ định."
+          - id: C
+            answer: "`@EnableKafka` chỉ định topic cho method xử lý record"
+            explanation: "Sai vì `@EnableKafka` đặt ở lớp `@Configuration` để bật hạ tầng xử lý annotation Kafka của Spring chứ không khai báo topic cho từng method."
+          - id: D
+            answer: "`@KafkaHandler` khai báo trực tiếp topic mà method sẽ lắng nghe"
+            explanation: "Sai vì `@KafkaHandler` dùng bên trong class đã gắn `@KafkaListener` để phân nhánh xử lý theo kiểu payload khác nhau, không phải annotation khai báo topic."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi dùng manual acknowledgement trong Spring Kafka, khi nào nên `acknowledge()` để giảm mất dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngay khi record được poll, trước khi xử lý nghiệp vụ"
+            explanation: "Sai vì ack trước khi xử lý xong sẽ khiến offset bị commit sớm; nếu ứng dụng crash giữa chừng thì record đó bị mất vĩnh viễn."
+          - id: B
+            answer: "Sau khi xử lý record thành công và ghi kết quả cần thiết"
+            explanation: "Đúng vì gọi `Acknowledgment.acknowledge()` sau khi logic nghiệp vụ và lưu trữ (database/hệ thống đích) đã hoàn tất giúp bảo đảm ngữ nghĩa at-least-once và tránh mất dữ liệu."
+          - id: C
+            answer: "Khi worker khởi động mà chưa đọc bất kỳ record nào"
+            explanation: "Sai vì khi chưa nhận được `ConsumerRecord` thì chưa có dữ liệu hay `Acknowledgment` hợp lệ để xác nhận."
+          - id: D
+            answer: "Trước khi ghi database để tăng throughput của consumer"
+            explanation: "Sai vì nếu ghi database thất bại hoặc ứng dụng sập sau khi đã `acknowledge()`, bản ghi sẽ không được đọc lại và gây mất dữ liệu."
+        correctAnswerId: B
+      - index: 2
+        question: "Một record luôn gây lỗi parse, dù consumer retry nhiều lần; chiến lược xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry hữu hạn, đẩy vào DLT kèm ngữ cảnh để điều tra"
+            explanation: "Đúng vì poison pill (lỗi định dạng/dữ liệu vĩnh viễn) không thể tự hết khi thử lại; chuyển sang Dead Letter Topic (DLT) cùng thông tin lỗi giúp giải phóng partition cho các bản ghi hợp lệ phía sau."
+          - id: B
+            answer: "Retry vô hạn trên cùng offset và chặn toàn bộ partition"
+            explanation: "Sai vì retry vô hạn trên poison pill khiến consumer mắc kẹt mãi ở một offset và làm toàn bộ các record hợp lệ đứng sau bị ùn ứ lag."
+          - id: C
+            answer: "Tạo thêm consumer trong group để che đi lỗi dữ liệu"
+            explanation: "Sai vì một partition chỉ có một consumer trong group đọc; thêm consumer không né được poison pill trên partition đó."
+          - id: D
+            answer: "Commit bỏ record mà không ghi lại lý do thất bại"
+            explanation: "Sai vì nuốt lỗi và commit bỏ qua sẽ gây mất dữ liệu âm thầm mà đội vận hành không có dấu vết để khắc phục hay replay."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong Spring Kafka, `DefaultErrorHandler` có thể phối hợp cơ chế nào để xử lý record lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`DeadLetterPublishingRecoverer` tự định lịch retry record"
+            explanation: "Sai vì `DeadLetterPublishingRecoverer` là thành phần `ConsumerRecordRecoverer` dùng để gửi record sang DLT sau khi hết số lần thử lại, còn việc định lịch backoff là của `BackOff`."
+          - id: B
+            answer: "`CommonErrorHandler` tự commit giao dịch database ngoài Kafka"
+            explanation: "Sai vì `CommonErrorHandler` là interface xử lý ngoại lệ phía Spring Kafka listener, không tự động commit giao dịch database ngoài Kafka."
+          - id: C
+            answer: "Backoff retry và recoverer chuyển record lỗi vào DLT"
+            explanation: "Đúng vì `DefaultErrorHandler` kết hợp `BackOff` (như `FixedBackOff` hoặc `ExponentialBackOff`) để retry theo cấu hình và gọi recoverer (thường là `DeadLetterPublishingRecoverer`) chuyển record sang DLT khi vượt quá số lần thử."
+          - id: D
+            answer: "`FixedBackOff` tự xuất record lỗi sang DLT sau lần retry"
+            explanation: "Sai vì `FixedBackOff` chỉ quy định khoảng thời gian chờ và số lần thử lại tối đa chứ không có khả năng tự publish record sang Kafka DLT."
+        correctAnswerId: C
+      - index: 4
+        question: "Kafka Connect Source connector và Sink connector khác nhau chủ yếu ở hướng dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai connector đều lấy dữ liệu ngoài để phát vào Kafka"
+            explanation: "Sai vì chỉ Source connector mới đưa dữ liệu từ nguồn ngoài vào Kafka, còn Sink connector đọc dữ liệu từ Kafka đẩy ra ngoài."
+          - id: B
+            answer: "Source đưa dữ liệu vào Kafka; Sink đưa dữ liệu ra ngoài"
+            explanation: "Đúng vì Source connector kéo/nhận dữ liệu từ hệ thống nguồn (DB, file, message queue) ghi vào topic Kafka, còn Sink connector đọc từ topic Kafka để xuất sang hệ thống đích."
+          - id: C
+            answer: "Source đọc Kafka để ghi DB; Sink đọc DB để ghi Kafka"
+            explanation: "Sai vì mô tả này đảo ngược hoàn toàn hướng dữ liệu của Source và Sink trong kiến trúc Kafka Connect."
+          - id: D
+            answer: "Source và Sink trao đổi trực tiếp, không cần topic Kafka"
+            explanation: "Sai vì mọi connector trong Kafka Connect đều lấy topic Kafka làm trung gian lưu trữ và truyền tải luồng dữ liệu."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong Kafka Connect distributed mode, task được vận hành và phối hợp thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi worker chỉ chạy một task dù topic nhiều partition"
+            explanation: "Sai vì một worker trong cụm phân tán có thể chạy nhiều task song song tùy theo `tasks.max` và số lượng worker sẵn có."
+          - id: B
+            answer: "Mỗi task phải chạy trên broker đang giữ topic leader"
+            explanation: "Sai vì Kafka Connect cluster chạy trên các worker process tách biệt với Kafka broker; task không bị ràng buộc phải chạy chung máy với partition leader."
+          - id: C
+            answer: "Các task chia sẻ một offset trong RAM mà không lưu bền"
+            explanation: "Sai vì nếu chỉ lưu offset trong RAM thì khi worker khởi động lại toàn bộ tiến trình đồng bộ sẽ bị mất trạng thái."
+          - id: D
+            answer: "Các worker phân công task và lưu trạng thái qua Kafka"
+            explanation: "Đúng vì ở chế độ distributed, các Connect worker tạo nhóm phối hợp phân bổ task/rebalance khi có node thêm hoặc sập, đồng thời lưu bền cấu hình, offset và trạng thái vào các topic nội bộ trên Kafka."
+        correctAnswerId: D
+      - index: 6
+        question: "Kafka Connect SMT phù hợp nhất với nhu cầu biến đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế toàn bộ engine SQL của data warehouse đích"
+            explanation: "Sai vì Single Message Transform (SMT) chỉ là bộ lọc nhẹ trên từng bản ghi trước/sau connector, không thể xử lý truy vấn hay tổng hợp dữ liệu như data warehouse."
+          - id: B
+            answer: "Đổi tên hoặc lọc field trên từng record của connector"
+            explanation: "Đúng vì SMT được thiết kế cho các phép biến đổi đơn giản, phi trạng thái (stateless) trên từng record riêng lẻ như đổi tên trường, che dữ liệu, trích trường hay định tuyến lại tên topic."
+          - id: C
+            answer: "Chạy aggregate nhiều giờ với state store phân tán"
+            explanation: "Sai vì tổng hợp dữ liệu có trạng thái theo cửa sổ thời gian là bài toán của Kafka Streams hoặc Flink, không phải của Connect SMT."
+          - id: D
+            answer: "Join nhiều topic có state lớn và window theo event time"
+            explanation: "Sai vì SMT chỉ nhìn thấy từng record độc lập đi qua pipeline connector nên không hỗ trợ join nhiều topic hay quản lý state store theo cửa sổ thời gian."
+        correctAnswerId: B
+      - index: 7
+        question: "Trong Kafka Streams, KTable phù hợp với loại dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách broker controller đang được KRaft bầu chọn"
+            explanation: "Sai vì thông tin controller quorum thuộc metadata nội bộ `__cluster_metadata` của Kafka broker, không phải mô hình dữ liệu nghiệp vụ của KTable."
+          - id: B
+            answer: "Trạng thái mới nhất theo key khi có các bản cập nhật"
+            explanation: "Đúng vì KTable biểu diễn một changelog stream dạng bảng (table), trong đó mỗi record mới đóng vai trò upsert hoặc xóa (tombstone) để phản ánh giá trị hiện hành mới nhất của từng key."
+          - id: C
+            answer: "Chuỗi event bất biến mà mỗi record đều độc lập"
+            explanation: "Sai vì dòng sự kiện bất biến nơi mỗi record đại diện cho một sự kiện độc lập (append-only) tương ứng với khái niệm `KStream`, không phải `KTable`."
+          - id: D
+            answer: "Nhật ký offset commit của tất cả consumer group"
+            explanation: "Sai vì nhật ký offset commit nằm trong topic hệ thống `__consumer_offsets` của Kafka cluster, không phải khái niệm dữ liệu đại diện bởi KTable."
+        correctAnswerId: B
+      - index: 8
+        question: "Một Kafka Streams window đã hết thời gian grace; event đến quá muộn thường được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bị loại khỏi window đã đóng theo chính sách grace"
+            explanation: "Đúng vì sau khi `window end + grace period` đã trôi qua theo stream time, window được xem là đã đóng nên các bản ghi đến trễ hơn ngưỡng này bị loại bỏ và ghi nhận vào metric record bị drop."
+          - id: B
+            answer: "Buộc các broker kéo dài retention trên toàn topic"
+            explanation: "Sai vì grace period của window chỉ kiểm soát logic tính toán trong ứng dụng Kafka Streams, không tự thay đổi `retention.ms` của topic trên broker."
+          - id: C
+            answer: "Tự mở window mới ở cùng mốc thời gian của event"
+            explanation: "Sai vì mục đích của `grace` là chốt kết quả window quá hạn để thu hồi state store chứ không mở lại vô thời hạn các window đã đóng."
+          - id: D
+            answer: "Tự lùi committed offset để phát lại mọi record cũ"
+            explanation: "Sai vì Kafka Streams không tự động tua ngược committed offset khi gặp sự kiện đến muộn vượt grace period."
+        correctAnswerId: A
+      - index: 9
+        question: "Dashboard vận hành Kafka muốn phát hiện consumer chậm và replication có vấn đề; nên theo dõi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer fetch rate cùng số broker đang hoạt động"
+            explanation: "Sai vì fetch rate không cho biết khoảng cách tụt hậu so với đầu log mới nhất, và số broker đang chạy vẫn có thể bình thường dù một số partition đang thiếu bản sao đồng bộ."
+          - id: B
+            answer: "Số thành viên consumer group cùng số partition có leader"
+            explanation: "Sai vì chỉ biết số thành viên đang sống và việc partition có leader chưa phản ánh consumer có đang đọc kịp tốc độ ghi hay follower có đang bị tụt khỏi ISR hay không."
+          - id: C
+            answer: "Consumer lag cùng số under-replicated partitions"
+            explanation: "Đúng vì `consumer lag` đo trực tiếp độ tụt hậu giữa log-end-offset và vị trí đọc của consumer group, còn `UnderReplicatedPartitions` cảnh báo ngay khi có follower rời khỏi ISR hoặc replication bị nghẽn."
+          - id: D
+            answer: "Producer throughput cùng tổng dung lượng log topic"
+            explanation: "Sai vì hai chỉ số này phản ánh tốc độ ghi và mức chiếm dụng đĩa, không chỉ ra trực tiếp consumer bị chậm hay tình trạng mất đồng bộ replication."
+        correctAnswerId: C

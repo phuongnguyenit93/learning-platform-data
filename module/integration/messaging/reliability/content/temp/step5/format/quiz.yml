@@ -1,0 +1,877 @@
+quiz:
+  - groupID: 1
+    groupName: "Xác nhận giao nhận, độ bền và ngữ nghĩa bảo đảm (Delivery Guarantees)"
+    questions:
+      - index: 0
+        question: "Producer nhận xác nhận publish từ broker có thể kết luận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer đã commit mọi thay đổi vào cơ sở dữ liệu"
+            explanation: "Sai vì trong mô hình bất đồng bộ, producer nhận ack ngay khi broker tiếp nhận thông điệp, trước khi consumer đọc và ghi vào cơ sở dữ liệu."
+          - id: "B"
+            answer: "Tất cả subscriber đã hoàn thành xử lý message"
+            explanation: "Sai vì publish ack chỉ phản ánh bước chuyển giao giữa producer và broker, không đợi các subscriber xử lý xong."
+          - id: "C"
+            answer: "Broker đã nhận message theo mức ack được cấu hình"
+            explanation: "Đúng vì xác nhận publish (như `acks=1` hay `acks=all` trong Kafka hoặc publisher confirms trong RabbitMQ) khẳng định broker đã tiếp nhận thông điệp theo đúng chính sách ghi/nhân bản được cấu hình."
+          - id: "D"
+            answer: "Các dịch vụ liên quan đã đồng bộ hoàn toàn dữ liệu"
+            explanation: "Sai vì sự đồng bộ dữ liệu sang các dịch vụ tiêu thụ diễn ra bất đồng bộ về sau theo mô hình nhất quán cuối."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi broker nhận message nhưng producer mất phản hồi xác nhận, producer nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ message vì broker chắc chắn chưa nhận được dữ liệu"
+            explanation: "Sai vì mất gói ack phản hồi có thể xảy ra sau khi broker đã ghi nhận thành công; bỏ qua thông điệp sẽ dẫn đến mất dữ liệu hoặc mất sự kiện."
+          - id: "B"
+            answer: "Tạo ID mới cho từng lần thử mà không cần chống trùng"
+            explanation: "Sai vì đổi ID ở mỗi lần thử lại khiến phía nhận không thể phân biệt đây là thông điệp gửi lại, dẫn đến xử lý lặp tác dụng phụ."
+          - id: "C"
+            answer: "Đợi consumer báo thành công rồi mới gửi message lại"
+            explanation: "Sai vì producer bị tách rời khỏi consumer và không có kênh phản hồi đồng bộ trực tiếp từ consumer cho từng publish ack bị mất."
+          - id: "D"
+            answer: "Thử lại với ID ổn định và có cơ chế xử lý trùng"
+            explanation: "Đúng vì producer không phân biệt được broker chưa nhận hay chỉ mất gói ack, nên cần retry để tránh mất thông điệp đồng thời giữ nguyên ID ổn định cho phía nhận hoặc idempotent producer khử trùng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu cần sống sót qua lần khởi động lại broker, cấu hình nào đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu message bền vững cùng chính sách xác nhận ghi"
+            explanation: "Đúng vì để dữ liệu không mất khi broker restart, cần bật chế độ bền vững (durable queue/topic và persistent message ghi đĩa) kết hợp chính sách xác nhận ghi sau khi đã flush/nhân bản an toàn."
+          - id: "B"
+            answer: "Dùng queue durable nhưng gửi message ở chế độ transient"
+            explanation: "Sai vì dù cấu trúc queue được giữ lại sau restart, các thông điệp đánh dấu transient vẫn có thể nằm trên RAM và bị mất khi broker khởi động lại."
+          - id: "C"
+            answer: "Tăng số consumer dự phòng mà không bật lưu bền message"
+            explanation: "Sai vì nhiều consumer dự phòng không cứu được các thông điệp chưa tiêu thụ nằm trong broker nếu bản thân broker mất dữ liệu khi restart."
+          - id: "D"
+            answer: "Bật producer retry ở client mà không bật lưu bền message"
+            explanation: "Sai vì một khi broker đã trả ack cho producer rồi mới sập trước lúc consumer đọc, producer sẽ không retry nữa nên thông điệp vẫn mất."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi broker có replication, publish ack từ nhiều bản sao giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm mọi consumer hoàn tất các bước nghiệp vụ"
+            explanation: "Sai vì replication diễn ra giữa các node broker (leader và replicas), hoàn toàn tách biệt với quá trình xử lý nghiệp vụ ở consumer."
+          - id: "B"
+            answer: "Loại bỏ nhu cầu theo dõi các bản sao bị tụt hậu"
+            explanation: "Sai vì hệ thống vẫn cần giám sát trạng thái đồng bộ của các bản sao (như `under-replicated partitions` hoặc `min.insync.replicas`) để phát hiện suy giảm dự phòng."
+          - id: "C"
+            answer: "Bảo đảm thao tác ghi vào DB ngoài là nguyên tử"
+            explanation: "Sai vì replication nội bộ của broker không tạo ra giao dịch nguyên tử với cơ sở dữ liệu bên ngoài."
+          - id: "D"
+            answer: "Giảm rủi ro mất message khi một nút lưu trữ lỗi"
+            explanation: "Đúng vì chỉ trả publish ack sau khi dữ liệu đã nhân bản sang đủ các bản sao đồng bộ (quorum/ISR) bảo đảm thông điệp vẫn tồn tại ở các node còn lại nếu leader bị lỗi hoặc hỏng đĩa."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Manual acknowledgement thường được gửi khi nào để hạn chế mất tác vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngay sau khi payload vượt qua kiểm tra schema đầu vào"
+            explanation: "Sai vì lúc này logic nghiệp vụ và ghi lưu trạng thái chưa chạy; nếu crash sau bước kiểm tra schema thì tác vụ sẽ mất."
+          - id: "B"
+            answer: "Sau khi worker gửi lệnh ghi DB nhưng chưa commit"
+            explanation: "Sai vì nếu transaction DB bị rollback hoặc worker sập trước khi commit thành công thì thông điệp đã bị ack và không được giao lại."
+          - id: "C"
+            answer: "Sau khi tác dụng phụ cần thiết đã được xác nhận"
+            explanation: "Đúng vì gửi manual ack (hoặc commit offset) chỉ sau khi các bước xử lý và commit lưu trữ bền vững đã hoàn tất giúp tránh tình trạng broker xóa/bỏ qua thông điệp trước khi công việc thực sự xong."
+          - id: "D"
+            answer: "Sau khi broker phân phối message tới consumer"
+            explanation: "Sai vì ack ngay khi vừa nhận tương đương auto-ack (at-most-once), dễ gây mất tác vụ nếu consumer crash trong lúc đang xử lý."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Consumer ack trước khi ghi DB rồi bị crash; rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Broker sẽ luôn gửi lại message cho consumer khác"
+            explanation: "Sai vì một khi đã nhận ack hoặc offset đã commit, broker coi thông điệp đã xử lý xong nên sẽ không chủ động phát lại nữa."
+          - id: "B"
+            answer: "DB tự động phục hồi message do consumer chưa xử lý"
+            explanation: "Sai vì DB không hề biết đến thông điệp nếu consumer chưa ghi gì vào DB trước lúc crash."
+          - id: "C"
+            answer: "Broker xem message hoàn tất dù DB chưa được ghi"
+            explanation: "Đúng vì gửi ack sớm làm broker đánh dấu thông điệp đã hoàn thành, trong khi thay đổi DB chưa xảy ra dẫn đến mất dữ liệu nghiệp vụ âm thầm (silent message loss)."
+          - id: "D"
+            answer: "Producer sẽ tự rollback transaction của cơ sở dữ liệu"
+            explanation: "Sai vì producer đã hoàn thành việc publish từ trước và không quản lý transaction xử lý phía consumer."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Consumer commit DB rồi crash trước lúc ack; tình huống nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message mất hẳn do đã commit thành công vào DB"
+            explanation: "Sai vì thay đổi đã được lưu vào DB, và do broker chưa nhận được ack nên thông điệp không bị mất mà trái lại sẽ được phát lại."
+          - id: "B"
+            answer: "Message được phát lại và thao tác có nguy cơ trùng"
+            explanation: "Đúng vì broker không nhận được ack trước khi consumer crash (hoặc hết visibility timeout) nên sẽ giao lại thông điệp đó, khiến dữ liệu DB có nguy cơ bị ghi lặp nếu không có idempotency."
+          - id: "C"
+            answer: "Broker tự rollback bản ghi đã được DB chấp nhận"
+            explanation: "Sai vì broker không có quyền hay cơ chế rollback một giao dịch đã commit trên cơ sở dữ liệu độc lập của consumer."
+          - id: "D"
+            answer: "Producer tự đánh dấu message đã xử lý đúng một lần"
+            explanation: "Sai vì producer không theo dõi trạng thái ack của từng consumer đối với mỗi thông điệp."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Bảo đảm at-most-once có đánh đổi điển hình nào khi gặp lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể xử lý trùng vì retry được bật mặc định"
+            explanation: "Sai vì at-most-once tránh lặp bằng cách không thử lại khi không chắc chắn, nên đánh đổi của nó là mất dữ liệu chứ không phải trùng lặp."
+          - id: "B"
+            answer: "Bảo đảm ghi DB đúng một lần trên mọi downstream"
+            explanation: "Sai vì nếu rơi gói tin hoặc crash lúc xử lý thì DB không được ghi lần nào."
+          - id: "C"
+            answer: "Có thể mất message do không yêu cầu phát lại"
+            explanation: "Đúng vì ở chế độ at-most-once (không chờ publish confirm hoặc ack trước khi xử lý), hệ thống ưu tiên độ trễ thấp và không lặp, chấp nhận rủi ro mất thông điệp khi có sự cố."
+          - id: "D"
+            answer: "Bảo đảm broker lưu message đến khi có consumer"
+            explanation: "Sai vì mục tiêu giữ thông điệp đến khi xử lý xong thuộc cơ chế lưu bền vững và xác nhận của at-least-once."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Bảo đảm at-least-once yêu cầu consumer lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message có thể được giao lại nên cần chống trùng"
+            explanation: "Đúng vì at-least-once bảo đảm không bỏ sót thông điệp nhưng có thể phát lặp khi mất ack, hết timeout hoặc rebalance, đòi hỏi consumer phải thiết kế xử lý idempotent."
+          - id: "B"
+            answer: "Message được gửi chính xác một lần trong mọi sự cố"
+            explanation: "Sai vì không mất và không lặp trong mọi tình huống không phải cam kết của at-least-once."
+          - id: "C"
+            answer: "Thứ tự toàn cục được duy trì trên mọi partition"
+            explanation: "Sai vì at-least-once chỉ nói về độ tin cậy giao nhận, không tự bảo đảm thứ tự toàn cục giữa các partition."
+          - id: "D"
+            answer: "Consumer không cần thông báo kết quả cho broker"
+            explanation: "Sai vì consumer cần gửi ack hoặc commit offset sau khi xử lý xong để broker không phát lại thông điệp mãi."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Vì sao exactly-once của broker chưa đủ cho DB nằm ngoài broker?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Broker luôn nắm quyền commit của từng DB ứng dụng"
+            explanation: "Sai vì các cơ sở dữ liệu ứng dụng có bộ quản lý transaction riêng, không nằm dưới sự kiểm soát commit của broker."
+          - id: "B"
+            answer: "DB tự động hợp nhất tất cả giao dịch từ producer"
+            explanation: "Sai vì DB của consumer chỉ thực hiện lệnh từ consumer, không tự hợp nhất giao dịch với producer."
+          - id: "C"
+            answer: "Phạm vi giao dịch broker có thể không bao gồm DB"
+            explanation: "Đúng vì bảo đảm exactly-once của broker chỉ phủ trong ranh giới lưu trữ/stream nội bộ của chính broker đó; bước ghi ra DB ngoài là hai pha tách biệt nên vẫn có cửa sổ lỗi giữa ghi DB và commit offset."
+          - id: "D"
+            answer: "Message chỉ cần có event ID là đủ ngăn mọi side effect"
+            explanation: "Sai vì chỉ gắn `eventId` là chưa đủ nếu consumer không lưu vết kiểm tra trùng nguyên tử cùng thay đổi DB."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Ở queue có visibility timeout, timeout ngắn hơn thời gian xử lý gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message chuyển ngay sang DLQ khi worker còn xử lý"
+            explanation: "Sai vì hết visibility timeout trước hết chỉ làm thông điệp hiện lại trên queue để worker khác lấy xử lý; nó chỉ vào DLQ khi vượt quá ngưỡng `maxReceiveCount`."
+          - id: "B"
+            answer: "Message có thể hiện lại khi worker chưa xử lý xong"
+            explanation: "Đúng vì khi hết visibility timeout mà worker cũ chưa gửi lệnh xóa/ack, queue giả định worker đó đã chết và mở khóa thông điệp cho worker khác nhận, dẫn tới hai worker cùng xử lý song song một thông điệp."
+          - id: "C"
+            answer: "Message luôn bị khóa cho worker đến khi có ack"
+            explanation: "Sai vì mục đích của visibility timeout chính là tự mở khóa lại sau một khoảng thời gian giới hạn nếu worker không phản hồi."
+          - id: "D"
+            answer: "Message bị xóa khỏi queue khi thời gian ẩn kết thúc"
+            explanation: "Sai vì hết thời gian ẩn không làm xóa thông điệp mà đưa nó trở lại trạng thái sẵn sàng giao tiếp."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Khi tác vụ dài hơn visibility timeout, consumer có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gia hạn thời gian ẩn message khi vẫn đang xử lý"
+            explanation: "Đúng vì consumer còn sống có thể gửi heartbeat/extend visibility timeout (như `ChangeMessageVisibility` hoặc gia hạn lease) định kỳ cho đến khi hoàn tất công việc rồi mới ack."
+          - id: "B"
+            answer: "Giảm prefetch để message không hết visibility timeout"
+            explanation: "Sai vì giảm prefetch giảm số thông điệp kéo trước về chờ nhưng không kéo dài visibility timeout của thông điệp đang thực sự chạy lâu."
+          - id: "C"
+            answer: "Dùng producer retry để kéo dài visibility timeout"
+            explanation: "Sai vì visibility timeout là cơ chế thuê bao (lease) giữa queue và consumer, không liên quan đến producer retry."
+          - id: "D"
+            answer: "Ack message sớm rồi tiếp tục phần xử lý còn lại"
+            explanation: "Sai vì ack sớm trước khi xử lý xong sẽ khiến tác vụ bị mất vĩnh viễn nếu consumer gặp sự cố ngay sau đó."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Retry, Dead-Letter Queue, Poison Message và Idempotency"
+    questions:
+      - index: 0
+        question: "Khi DB tạm không kết nối được, cách xử lý phù hợp hơn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển ngay mọi message sang luồng xử lý vĩnh viễn"
+            explanation: "Sai vì mất kết nối DB tạm thời thường tự phục hồi sau vài giây; đẩy ngay sang lỗi vĩnh viễn sẽ tạo nhiều cảnh báo giả và việc replay thủ công không cần thiết."
+          - id: "B"
+            answer: "Ack thành công dù dữ liệu chưa lưu ở phía consumer"
+            explanation: "Sai vì ack khi chưa ghi được dữ liệu sẽ gây mất giao dịch vĩnh viễn."
+          - id: "C"
+            answer: "Retry có giới hạn và phân loại lỗi là tạm thời"
+            explanation: "Đúng vì lỗi kết nối mạng/DB nhất thời có khả năng tự hồi phục khi thử lại sau khoảng chờ hợp lý (với backoff và ngưỡng tối đa trước khi chuyển DLQ)."
+          - id: "D"
+            answer: "Chạy lại vô hạn không có bất kỳ giới hạn thời gian"
+            explanation: "Sai vì retry vô hạn sẽ khóa worker và gây quá tải dây chuyền nếu sự cố DB kéo dài."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi payload sai schema và không thể giải mã, hướng xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân loại lỗi cố định rồi đưa vào luồng cách ly"
+            explanation: "Đúng vì payload hỏng hoặc sai hợp đồng schema là lỗi vĩnh viễn (non-retryable); việc retry chỉ tốn tài nguyên và tắc hàng đợi, nên cần chuyển thẳng sang DLQ/cách ly kèm nguyên nhân để xử lý."
+          - id: "B"
+            answer: "Retry ngay liên tục để chờ schema tự đổi tại broker"
+            explanation: "Sai vì dữ liệu thông điệp đã lưu trên broker không tự sửa lỗi cú pháp hay schema qua các lần thử lại."
+          - id: "C"
+            answer: "Ack rồi xóa payload mà không lưu thông tin điều tra"
+            explanation: "Sai vì xóa bỏ mà không lưu vết sẽ làm mất dấu dữ liệu lỗi và không thể khắc phục nguồn phát sinh từ producer."
+          - id: "D"
+            answer: "Chuyển sang một partition khác với schema cũ hơn"
+            explanation: "Sai vì đổi partition không sửa được payload đã bị lỗi cấu trúc hoặc sai hợp đồng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Exponential backoff kết hợp jitter giúp giảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các message trùng được broker loại bỏ khi retry"
+            explanation: "Sai vì backoff và jitter chỉ điều chỉnh thời điểm thử lại chứ không có chức năng khử trùng thông điệp trên broker."
+          - id: "B"
+            answer: "Đợt retry đồng loạt gây áp lực lên dịch vụ đích"
+            explanation: "Đúng vì tăng thời gian chờ theo cấp số nhân (backoff) kết hợp thêm độ lệch ngẫu nhiên (jitter) giúp giãn nhịp và phân tán các lần thử lại của nhiều worker, tránh hiệu ứng bầy đàn (thundering herd)."
+          - id: "C"
+            answer: "Thời gian chờ thử lại giống nhau ở mọi producer"
+            explanation: "Sai vì vai trò của jitter chính là tạo thời gian chờ khác nhau ngẫu nhiên giữa các client thay vì giống hệt nhau."
+          - id: "D"
+            answer: "Số lần retry của mỗi message bị giảm về một"
+            explanation: "Sai vì chính sách số lần retry tối đa độc lập với cơ chế backoff và jitter."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Tại sao cần retry budget hoặc giới hạn thời gian thử lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngăn tác vụ lỗi chiếm tài nguyên vô hạn"
+            explanation: "Đúng vì giới hạn số lần, thời gian hoặc tỷ lệ retry (retry budget) giúp bảo vệ CPU, thread pool và hệ thống downstream khỏi cơn bão retry khi xảy ra sự cố kéo dài, đồng thời giải phóng luồng để đưa tác vụ lỗi sang DLQ."
+          - id: "B"
+            answer: "Tăng xác suất message được xử lý lại vô hạn"
+            explanation: "Sai vì mục đích của retry budget là chặn việc thử lại vô hạn chứ không phải khuyến khích retry mãi mãi."
+          - id: "C"
+            answer: "Giữ mọi request tồn tại sau khi deadline hết"
+            explanation: "Sai vì khi đã quá deadline nghiệp vụ thì không nên tiếp tục giữ và thử lại yêu cầu đó nữa."
+          - id: "D"
+            answer: "Bắt broker lưu từng attempt vào cùng DB"
+            explanation: "Sai vì retry budget là cơ chế giới hạn lưu lượng thử lại chứ không ép broker ghi log từng attempt vào cùng DB."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Dead-letter queue chủ yếu phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu message chờ lần retry tự động tiếp theo"
+            explanation: "Sai vì nhiệm vụ giữ thông điệp chờ lịch retry tự động thuộc về retry queue (delay queue), còn DLQ là điểm dừng cuối sau khi thất bại."
+          - id: "B"
+            answer: "Lưu offset đã commit cho các consumer group"
+            explanation: "Sai vì offset của consumer group được lưu trong topic nội bộ hoặc kho metadata của broker, không phải DLQ."
+          - id: "C"
+            answer: "Lưu bản sao mọi message đã xử lý thành công"
+            explanation: "Sai vì DLQ chỉ lưu thông điệp xử lý thất bại chứ không lưu bản sao dữ liệu thành công."
+          - id: "D"
+            answer: "Lưu message xử lý thất bại để điều tra và xử lý lại"
+            explanation: "Đúng vì DLQ cách ly các thông điệp lỗi cố định hoặc vượt ngưỡng retry khỏi luồng chính, giữ nguyên dữ liệu để kỹ sư điều tra nguyên nhân, sửa lỗi và replay có kiểm soát."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi đưa một message vào DLQ, metadata nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message ID, nguồn, số lần thử và nguyên nhân lỗi"
+            explanation: "Đúng vì để điều tra và quyết định replay an toàn từ DLQ, cần biết định danh thông điệp (`messageId`), kênh/topic nguồn gốc, số lần đã thử (`retryCount`) và thông báo lỗi/stack context cụ thể."
+          - id: "B"
+            answer: "Message ID, partition và thời điểm gửi ban đầu"
+            explanation: "Sai vì thiếu thông tin lỗi cụ thể và nguồn kênh hoặc số lần đã thử khiến việc phân loại nguyên nhân thất bại rất khó khăn."
+          - id: "C"
+            answer: "Tên topic, routing key và kích thước payload gốc"
+            explanation: "Sai vì kích thước payload và routing key không cho biết lỗi gì đã xảy ra ở consumer khi xử lý."
+          - id: "D"
+            answer: "Consumer ID, lần nhận gần nhất và mã trạng thái ack"
+            explanation: "Sai vì thiếu `messageId`, kênh nguồn và nguyên nhân lỗi gốc để truy vết và đối soát khi phát lại."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Sau khi sửa nguyên nhân lỗi DLQ, cách replay nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát lại có kiểm soát và giữ cơ chế chống trùng"
+            explanation: "Đúng vì replay DLQ cần giữ nguyên `messageId`/khóa idempotency để tránh nhân đôi tác dụng phụ nếu bước nào đó đã chạy trước khi lỗi, đồng thời điều tiết tốc độ (rate-limit) tránh làm sập hệ thống chính."
+          - id: "B"
+            answer: "Đổi message ID để buộc mọi side effect chạy lại"
+            explanation: "Sai vì đổi `messageId` phá vỡ cơ chế chống trùng, rất dễ gây ghi lặp đối với những tác vụ đã thành công một phần."
+          - id: "C"
+            answer: "Bỏ bước kiểm tra schema vì payload từng bị lỗi"
+            explanation: "Sai vì bỏ kiểm tra schema khi replay có thể đẩy dữ liệu lỗi ngược vào luồng chính và gây lặp lại sự cố."
+          - id: "D"
+            answer: "Gửi toàn bộ DLQ cùng lúc và không giới hạn tải"
+            explanation: "Sai vì xả ồ ạt hàng loạt thông điệp từ DLQ có thể gây nghẽn cổ chai và làm quá tải consumer cùng DB đích."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Poison message thường được nhận biết bằng dấu hiệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thông điệp được xử lý chậm nhưng luôn thành công"
+            explanation: "Sai vì xử lý chậm nhưng hoàn tất hợp lệ chỉ là bài toán hiệu năng, không phải poison message."
+          - id: "B"
+            answer: "Cùng thông điệp liên tục thất bại qua các lần xử lý"
+            explanation: "Đúng vì poison message gây ra lỗi lặp đi lặp lại trên cùng một thông điệp qua nhiều lần giao lại (`deliveryCount` tăng liên tục) mà không tự khỏi."
+          - id: "C"
+            answer: "Thông điệp lớn nhưng được giải mã và ack hợp lệ"
+            explanation: "Sai vì thông điệp đã giải mã và ack thành công không phải tác nhân gây kẹt lỗi."
+          - id: "D"
+            answer: "Thông điệp được lưu bền vững ở nhiều broker"
+            explanation: "Sai vì nhân bản dữ liệu bền vững là đặc tính tin cậy bình thường của broker."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Nếu retry xảy ra sau khi một phần tác dụng phụ đã thực hiện, nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số consumer để những bước trước tự rollback"
+            explanation: "Sai vì tăng thêm worker không thể tự động hoàn tác các thao tác đã commit ra hệ thống ngoài."
+          - id: "B"
+            answer: "Thay message ID ở lần retry để thành giao dịch mới"
+            explanation: "Sai vì đổi ID sẽ làm phần tác dụng phụ đã chạy trước đó bị thực thi thêm lần nữa."
+          - id: "C"
+            answer: "Thiết kế idempotent hoặc ghi nhận tiến độ nghiệp vụ"
+            explanation: "Đúng vì khi xử lý nhiều bước, cần lưu trạng thái tiến độ từng bước (hoặc làm từng bước idempotent theo khóa nghiệp vụ) để lần retry tiếp tục từ bước chưa xong hoặc bỏ qua bước đã hoàn tất."
+          - id: "D"
+            answer: "Bỏ trạng thái xử lý cũ và luôn tạo bản ghi mới"
+            explanation: "Sai vì bỏ qua trạng thái đã thực hiện và tạo bản ghi mới liên tiếp sẽ làm hỏng tính toàn vẹn dữ liệu."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Chọn idempotency key cho một thao tác tạo thanh toán nên thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh một key khác nhau cho mỗi request retry"
+            explanation: "Sai vì sinh key mới ở mỗi lần retry khiến server coi mỗi lần thử là một giao dịch thanh toán mới hoàn toàn."
+          - id: "B"
+            answer: "Ổn định giữa các lần thử của cùng một yêu cầu"
+            explanation: "Đúng vì idempotency key phải gắn chặt với một ý định nghiệp vụ duy nhất (ví dụ `paymentAttemptId` hoặc `orderId + step`) và giữ nguyên qua mọi lần retry để server phát hiện trùng và chỉ thu tiền một lần."
+          - id: "C"
+            answer: "Dựa duy nhất vào thời gian nhận ở mỗi worker"
+            explanation: "Sai vì thời gian nhận thay đổi ở từng lần thử lại nên không ổn định giữa các lần retry."
+          - id: "D"
+            answer: "Dùng ID kết nối TCP của lần gửi hiện tại"
+            explanation: "Sai vì kết nối TCP mới hoặc worker khác khi retry sẽ có thông tin kết nối khác hẳn."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Trong DB quan hệ, cách chống trùng message bền vững hơn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu ID đã xử lý chỉ trong RAM của một consumer"
+            explanation: "Sai vì lưu trong RAM sẽ mất khi tiến trình khởi động lại và không đồng bộ giữa nhiều instance consumer."
+          - id: "B"
+            answer: "Lưu dấu xử lý và cập nhật nghiệp vụ trong một transaction"
+            explanation: "Đúng vì chèn `messageId` vào bảng inbox/processed_messages (có ràng buộc UNIQUE) cùng với câu lệnh cập nhật nghiệp vụ trong một ACID transaction bảo đảm kiểm tra và ghi nhận chống trùng mang tính nguyên tử và bền vững."
+          - id: "C"
+            answer: "Đợi message hết thời hạn lưu rồi mới commit DB"
+            explanation: "Sai vì thời hạn lưu giữ trên broker (retention) độc lập với thời điểm xử lý và không chống trùng được khi có nhiều lần giao trong thời hạn đó."
+          - id: "D"
+            answer: "Dùng timestamp xử lý để suy ra mọi bản ghi trùng"
+            explanation: "Sai vì timestamp không phân biệt được hai thông điệp khác nhau đến sát nhau hay một thông điệp phát lại muộn."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Vì sao chỉ dùng bộ nhớ RAM để lưu ID đã xử lý không đủ tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RAM tự chia sẻ danh sách ID cho mọi worker trong nhóm"
+            explanation: "Sai vì RAM là bộ nhớ cục bộ của từng process, không tự động chia sẻ giữa các worker/container khác nhau."
+          - id: "B"
+            answer: "Broker ghi nhận RAM là dấu xác nhận xử lý bền vững"
+            explanation: "Sai vì broker không biết và không dựa vào dữ liệu nằm trong RAM của consumer."
+          - id: "C"
+            answer: "Restart hoặc chuyển worker sẽ mất thông tin chống trùng"
+            explanation: "Đúng vì dữ liệu trong RAM bốc hơi khi container restart/crash hoặc khi partition được giao sang worker khác sau rebalance, khiến các thông điệp phát lại không bị phát hiện trùng."
+          - id: "D"
+            answer: "Offset của consumer thay thế hoàn toàn kho chống trùng"
+            explanation: "Sai vì nếu consumer chết trước lúc commit offset (hoặc gặp lỗi ghi ngoài), offset vẫn ở vị trí cũ nên vẫn cần kho chống trùng bền vững."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Thứ tự thông điệp, Transactional Outbox, CDC và Inbox"
+    questions:
+      - index: 0
+        question: "Khi hai message của cùng entity được ghi vào cùng một partition, thứ tự nào được bảo đảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự hoàn tất nghiệp vụ ở tất cả worker song song"
+            explanation: "Sai vì nếu một consumer kéo batch rồi đẩy sang nhiều luồng worker chạy song song thì thứ tự hoàn tất có thể đảo lộn."
+          - id: "B"
+            answer: "Thứ tự bản ghi trong cùng một partition của topic"
+            explanation: "Đúng vì broker ghi các thông điệp vào một partition theo cấu trúc append-only log có offset tăng dần, nên mọi consumer đọc tuần tự partition đó đều nhận đúng thứ tự đã ghi."
+          - id: "C"
+            answer: "Thứ tự toàn hệ thống kể cả nhiều topic độc lập"
+            explanation: "Sai vì các topic và partition khác nhau không chia sẻ đồng hồ thứ tự toàn cục."
+          - id: "D"
+            answer: "Thứ tự commit của mọi cơ sở dữ liệu downstream"
+            explanation: "Sai vì thứ tự ghi trên log của một partition không tự động ràng buộc tốc độ và thứ tự commit giữa nhiều DB downstream độc lập."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với hệ thống phân vùng, chọn key theo orderId thường để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân phối từng event của cùng đơn qua nhiều partition"
+            explanation: "Sai vì nếu rải sự kiện của cùng đơn sang nhiều partition thì thứ tự các trạng thái của đơn hàng đó sẽ không còn được bảo đảm."
+          - id: "B"
+            answer: "Đưa mọi orderId vào chung một partition duy nhất"
+            explanation: "Sai vì mỗi `orderId` khác nhau được hàm băm phân tán sang các partition khác nhau để tận dụng song song hóa, chỉ các sự kiện có *cùng* `orderId` mới vào chung một partition."
+          - id: "C"
+            answer: "Giữ thứ tự tuyệt đối giữa nhiều đơn khác nhau"
+            explanation: "Sai vì các đơn khác nhau có thể nằm ở các partition khác nhau nhằm tăng khả năng mở rộng, nên không giữ thứ tự tuyệt đối giữa chúng."
+          - id: "D"
+            answer: "Giữ event của cùng đơn ở một partition nhất quán"
+            explanation: "Đúng vì băm theo `orderId` bảo đảm tất cả sự kiện thuộc cùng một đơn hàng đi vào đúng một partition cố định, giúp giữ nguyên thứ tự vòng đời của từng đơn hàng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi xử lý song song nhiều message trong một partition, điều gì cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự lưu trên broker thay đổi theo tốc độ xử lý"
+            explanation: "Sai vì log trên partition của broker là bất biến theo thứ tự đã ghi, không bị sắp xếp lại theo tốc độ consumer."
+          - id: "B"
+            answer: "Thứ tự commit side effect có thể khác thứ tự nhận"
+            explanation: "Đúng vì nếu consumer chia các thông điệp trong cùng một partition ra nhiều thread song song, thông điệp đến sau có thể hoàn tất và commit trước thông điệp đến trước (out-of-order execution), gây lệch trạng thái hoặc nhảy cóc offset."
+          - id: "C"
+            answer: "Thứ tự nhận luôn bảo đảm thứ tự commit song song"
+            explanation: "Sai vì chạy song song bất đồng bộ khiến thời gian hoàn tất của từng luồng không xác định."
+          - id: "D"
+            answer: "Offset commit buộc mọi handler hoàn thành tuần tự"
+            explanation: "Sai vì cơ chế commit offset chỉ ghi nhận một con số vị trí; nếu commit offset cao trong khi handler có offset thấp hơn chưa xong thì nguy cơ mất dữ liệu rất cao."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Retry một message cũ theo hàng đợi riêng có thể làm phát sinh vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry queue giữ nguyên offset của queue chính"
+            explanation: "Sai vì retry queue là một kênh tách biệt có chuỗi vị trí và tốc độ tiêu thụ riêng, không chia sẻ offset của hàng đợi chính."
+          - id: "B"
+            answer: "Broker ưu tiên message cũ dù ở hai queue khác nhau"
+            explanation: "Sai vì broker thông thường không tự chặn hàng đợi chính để ưu tiên thông điệp lỗi đang nằm ở retry queue riêng."
+          - id: "C"
+            answer: "Message mới có thể xử lý trước message cũ"
+            explanation: "Đúng vì khi thông điệp cũ (ví dụ `OrderCreated`) bị đẩy sang retry queue có delay, thông điệp mới hơn của cùng thực thể (`OrderCancelled`) ở hàng đợi chính có thể được đọc và xử lý trước, gây sai thứ tự nghiệp vụ."
+          - id: "D"
+            answer: "Delay ở retry queue không làm đổi thứ tự theo entity"
+            explanation: "Sai vì trì hoãn thông điệp cũ trên một nhánh khác trong khi nhánh chính vẫn tiếp tục xử lý chính là nguyên nhân gây đảo lộn thứ tự theo entity."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi event cập nhật có trường version, consumer nên làm gì với version cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi đè mọi trạng thái hiện có bằng payload cũ"
+            explanation: "Sai vì ghi đè dữ liệu mới bằng sự kiện có version cũ hơn sẽ làm thụt lùi trạng thái dữ liệu (stale overwrite)."
+          - id: "B"
+            answer: "Đặt version mới thành giá trị ngẫu nhiên để chống trùng"
+            explanation: "Sai vì thay đổi version thành số ngẫu nhiên làm mất hoàn toàn ý nghĩa so sánh thứ tự phiên bản."
+          - id: "C"
+            answer: "Retry vô hạn cho đến khi version cũ thành mới"
+            explanation: "Sai vì một sự kiện đã lỗi thời sẽ mãi mang version nhỏ hơn trạng thái hiện tại, retry không làm version của nó tăng lên."
+          - id: "D"
+            answer: "Kiểm tra version rồi bỏ qua cập nhật đã lỗi thời"
+            explanation: "Đúng vì đối chiếu đơn điệu (ví dụ `WHERE version < :incomingVersion`) giúp consumer phát hiện và bỏ qua an toàn các sự kiện đến trễ hoặc phát lại muộn đã lỗi thời."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Vì sao timestamp từ hai service không đủ để xác định chắc chắn thứ tự nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng hồ có thể lệch và khác thứ tự commit"
+            explanation: "Đúng vì đồng hồ vật lý giữa các máy chủ khác nhau luôn tồn tại độ lệch (clock skew/NTP drift) và thời điểm tạo timestamp ứng dụng có thể không trùng với thứ tự commit giao dịch thực tế."
+          - id: "B"
+            answer: "Broker loại bỏ timestamp trước khi chuyển cho consumer"
+            explanation: "Sai vì các broker vẫn cho phép truyền timestamp trong header hoặc payload của thông điệp."
+          - id: "C"
+            answer: "Mọi service đồng bộ thời gian cũng đồng bộ thứ tự"
+            explanation: "Sai vì kể cả khi có đồng bộ NTP, độ phân giải và độ trễ đồng bộ vẫn không đủ để bảo đảm thứ tự nhân quả chính xác tuyệt đối như số thứ tự (sequence/version) theo thực thể."
+          - id: "D"
+            answer: "Timestamp tự động là khóa duy nhất cho mọi giao dịch"
+            explanation: "Sai vì hai sự kiện hoàn toàn có thể có cùng timestamp và timestamp không phải định danh giao dịch duy nhất."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi cập nhật DB rồi publish event bằng hai thao tác độc lập, lỗi nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DB tự rollback khi broker không xác nhận publish"
+            explanation: "Sai vì nếu transaction DB đã commit trước lúc gọi broker thì lỗi publish sau đó không thể tự động rollback dữ liệu DB đã lưu."
+          - id: "B"
+            answer: "Ack broker bảo đảm dữ liệu hai hệ thống đã nhất quán"
+            explanation: "Sai vì nếu publish trước rồi mới ghi DB mà bước ghi DB thất bại, dù có ack từ broker thì vẫn sinh ra sự kiện ma."
+          - id: "C"
+            answer: "Consumer tự suy ra event thiếu từ transaction DB"
+            explanation: "Sai vì các dịch vụ consumer không truy cập trực tiếp vào cơ sở dữ liệu nội bộ của producer để đọc ngầm giao dịch."
+          - id: "D"
+            answer: "DB commit thành công nhưng event không được phát"
+            explanation: "Đúng vì bài toán dual-write giữa hai tài nguyên không chung giao dịch có thể làm tiến trình sập hoặc rớt mạng ngay sau khi commit DB, khiến sự kiện tương ứng bị mất hoàn toàn."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Trong transactional outbox, thao tác nào được commit nguyên tử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đẩy message đến broker cùng ack của mọi consumer"
+            explanation: "Sai vì tương tác mạng với broker và consumer nằm ngoài phạm vi commit cục bộ của database producer."
+          - id: "B"
+            answer: "Thay đổi dữ liệu nghiệp vụ cùng bản ghi outbox"
+            explanation: "Đúng vì cập nhật bảng nghiệp vụ và chèn bản ghi sự kiện vào bảng `outbox` nằm trên cùng một DB và cùng một local ACID transaction nên thành công hoặc thất bại nguyên tử với nhau."
+          - id: "C"
+            answer: "Ghi DB dịch vụ A cùng ghi DB dịch vụ B độc lập"
+            explanation: "Sai vì outbox chỉ dùng giao dịch cục bộ trên DB của một dịch vụ, tránh giao dịch phân tán xuyên nhiều DB."
+          - id: "D"
+            answer: "Commit tại broker cùng mọi cập nhật ở search index"
+            explanation: "Sai vì search index và broker là các hệ thống ngoài, không tham gia giao dịch nguyên tử cùng bảng outbox."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Outbox relay crash sau publish nhưng trước khi đánh dấu đã gửi có thể gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer bỏ mọi bản sao nhờ dùng cùng partition"
+            explanation: "Sai vì phân vùng chỉ định tuyến vị trí ghi, không tự động loại bỏ thông điệp bị gửi lặp hai lần vào cùng partition."
+          - id: "B"
+            answer: "Broker ack tự đánh dấu outbox row là đã gửi"
+            explanation: "Sai vì chính tiến trình outbox relay (hoặc cơ chế CDC offset) phải cập nhật trạng thái đã phát sau khi nhận broker ack."
+          - id: "C"
+            answer: "DB rollback event đã publish khi relay ngừng"
+            explanation: "Sai vì dữ liệu outbox đã commit trong DB trước đó và thông điệp đã lọt vào broker nên không có rollback nào xảy ra."
+          - id: "D"
+            answer: "Event được gửi lại nên downstream cần idempotency"
+            explanation: "Đúng vì khi relay khởi động lại, nó thấy bản ghi outbox chưa đánh dấu đã gửi (hoặc chưa commit CDC offset) nên sẽ publish lại sự kiện đó lần nữa; do vậy phía consumer cần xử lý idempotent."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Dùng CDC để chuyển outbox event thường dựa trên nguồn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhật ký thay đổi DB ghi nhận bản ghi outbox"
+            explanation: "Đúng vì CDC (Change Data Capture) đọc trực tiếp transaction log của DB (như WAL hoặc binlog) để phát hiện ngay các dòng outbox vừa được commit và đẩy ra broker với độ trễ thấp."
+          - id: "B"
+            answer: "Bảng outbox được quét định kỳ bằng truy vấn SQL"
+            explanation: "Sai vì quét định kỳ bằng câu lệnh `SELECT` là mô hình polling publisher, khác với cơ chế CDC bám theo transaction log của DB."
+          - id: "C"
+            answer: "Log ack của consumer từ message broker"
+            explanation: "Sai vì log ack phía consumer nằm ở luồng tiêu thụ sau khi sự kiện đã được phát lên broker."
+          - id: "D"
+            answer: "Webhook gửi trực tiếp từ dịch vụ nghiệp vụ"
+            explanation: "Sai vì gửi webhook trực tiếp từ code nghiệp vụ lại quay về rủi ro dual-write nếu không đi qua tầng outbox/CDC."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Vì sao transactional outbox không tự đảm bảo consumer chỉ ghi một lần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Outbox bảo đảm key mới cho từng lần relay retry"
+            explanation: "Sai vì bản ghi outbox phải giữ nguyên ID sự kiện ổn định qua các lần relay thử lại chứ không sinh key mới."
+          - id: "B"
+            answer: "Relay có thể gửi trùng nên consumer cần dedup"
+            explanation: "Đúng vì outbox cung cấp bảo đảm giao nhận at-least-once từ phía producer/relay sang broker, và cả relay lẫn broker đều có thể phát lặp sự kiện, nên consumer vẫn phải tự chống trùng (deduplication)."
+          - id: "C"
+            answer: "Ack của consumer nằm cùng transaction với outbox"
+            explanation: "Sai vì consumer chạy trên dịch vụ và DB riêng, tách biệt hoàn toàn khỏi transaction bảng outbox của producer."
+          - id: "D"
+            answer: "Broker không thể redeliver message đã publish"
+            explanation: "Sai vì broker hoàn toàn có thể giao lại thông điệp nhiều lần nếu consumer crash hoặc timeout trước khi ack."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Inbox pattern ở phía consumer có thể hỗ trợ mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu offset broker thay cho dấu message đã xử lý"
+            explanation: "Sai vì inbox lưu định danh thông điệp đã xử lý trong DB nghiệp vụ của consumer chứ không chỉ lưu offset của broker."
+          - id: "B"
+            answer: "Ghi event chưa phát trong transaction của producer"
+            explanation: "Sai vì mô tả đó là vai trò của outbox pattern phía producer, còn inbox nằm ở phía consumer."
+          - id: "C"
+            answer: "Phát lại mọi message theo thứ tự của partition"
+            explanation: "Sai vì inbox dùng để lưu nhận và khử trùng thông điệp đến tại consumer, không phải cơ chế phát lại theo partition."
+          - id: "D"
+            answer: "Lưu định danh đã xử lý cùng kết quả thay đổi nghiệp vụ"
+            explanation: "Đúng vì trong inbox pattern, consumer lưu bản ghi thông điệp đến/đã xử lý (`messageId`) trong cùng local transaction với thay đổi dữ liệu nghiệp vụ, giúp chống trùng tin cậy và tách biệt bước đọc broker."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Ranh giới giao dịch, Saga, vận hành, quan sát và kiểm thử"
+    questions:
+      - index: 0
+        question: "Retry queue có delay khác DLQ ở mục đích chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry dành cho lỗi tạm; DLQ giữ lỗi cần can thiệp"
+            explanation: "Đúng vì retry queue giữ thông điệp gặp lỗi tạm thời để tự động thử lại sau một khoảng trễ (delay), còn DLQ là nơi lưu trữ cuối cho thông điệp thất bại vượt ngưỡng hoặc lỗi cố định để điều tra và xử lý thủ công/tái phát có kiểm soát."
+          - id: "B"
+            answer: "Retry chỉ cho lỗi schema; DLQ chỉ cho lỗi kết nối"
+            explanation: "Sai vì logic phân loại bị ngược: lỗi schema là lỗi cố định nên đưa thẳng sang DLQ, còn lỗi kết nối tạm thời mới cần retry."
+          - id: "C"
+            answer: "Retry lưu bản ghi vĩnh viễn; DLQ tự xóa khi timeout"
+            explanation: "Sai vì retry queue chỉ giữ thông điệp trong thời gian chờ thử lại ngắn hạn, trong khi DLQ cần lưu giữ đủ lâu để đội ngũ vận hành điều tra."
+          - id: "D"
+            answer: "Retry luôn yêu cầu thao tác thủ công; DLQ tự xử lý"
+            explanation: "Sai vì retry queue chạy tự động theo lịch delay, còn DLQ mới thường đòi hỏi phân tích hoặc kích hoạt can thiệp."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong Saga, nếu một bước sau thất bại, cơ chế nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rollback một transaction ACID chung trên mọi service"
+            explanation: "Sai vì trong kiến trúc microservice phân tán theo Saga, mỗi dịch vụ dùng local transaction riêng chứ không chia sẻ một transaction ACID chung."
+          - id: "B"
+            answer: "Xóa mọi message trước đó khỏi broker rồi commit DB"
+            explanation: "Sai vì các bước trước đã commit local DB xong xuôi; xóa message khỏi broker không thể đảo ngược trạng thái đã lưu."
+          - id: "C"
+            answer: "Chạy nghiệp vụ bù trừ cho những bước đã thành công"
+            explanation: "Đúng vì Saga duy trì tính nhất quán nghiệp vụ chuỗi hành động bằng cách kích hoạt các compensating transactions (ví dụ hoàn tiền, nhả tồn kho đã giữ) theo thứ tự ngược lại cho các bước trước đó đã commit."
+          - id: "D"
+            answer: "Bỏ qua các bước đã xử lý và phát lại vô hạn"
+            explanation: "Sai vì bỏ qua mà không bù trừ sẽ để lại trạng thái treo dở dang, gây sai lệch dữ liệu giữa các dịch vụ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Eventual consistency thể hiện điều gì trong hệ thống event-driven?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các bản sao có thể lệch trước khi cập nhật được áp dụng"
+            explanation: "Đúng vì sự kiện truyền bất đồng bộ qua broker luôn có độ trễ lan truyền, nên dữ liệu giữa producer và các consumer có thể khác nhau tạm thời trước khi hội tụ về trạng thái nhất quán."
+          - id: "B"
+            answer: "Các bản sao phải cùng cập nhật trước khi producer ack"
+            explanation: "Sai vì ép mọi bản sao cập nhật xong mới phản hồi producer là mô hình đồng bộ mạnh, không phải eventual consistency."
+          - id: "C"
+            answer: "Mọi subscriber luôn thấy dữ liệu tại cùng thời điểm"
+            explanation: "Sai vì mỗi subscriber có độ trễ mạng, tải hàng đợi và tốc độ xử lý khác nhau."
+          - id: "D"
+            answer: "Mọi consumer chia sẻ một transaction với producer"
+            explanation: "Sai vì mỗi dịch vụ thực thi giao dịch cục bộ độc lập thay vì dùng chung một transaction."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Để phát hiện dữ liệu lệch khi message bị bỏ sót, kỹ thuật nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reconciliation đối chiếu nguồn và khôi phục chênh lệch"
+            explanation: "Đúng vì job đối soát định kỳ (reconciliation) kiểm tra chéo dữ liệu giữa hệ thống nguồn chân lý và hệ thống tiêu thụ để phát hiện các bản ghi bị sót/lệch do lỗi sự kiện rồi phát bù hoặc đồng bộ lại."
+          - id: "B"
+            answer: "Theo dõi số consumer đang hoạt động trên queue"
+            explanation: "Sai vì số consumer đang chạy không cho biết dữ liệu giữa hai cơ sở dữ liệu có đang bị thiếu bản ghi do rơi sự kiện hay không."
+          - id: "C"
+            answer: "Đo độ trễ xử lý trung bình của các consumer"
+            explanation: "Sai vì độ trễ xử lý chỉ phản ánh hiệu năng tiêu thụ, không phát hiện được dữ liệu đã mất từ khâu trước đó."
+          - id: "D"
+            answer: "Kiểm tra tỷ lệ publish ack thành công theo giờ"
+            explanation: "Sai vì ngay cả khi tỷ lệ publish ack đạt 100%, lỗi xử lý hoặc nuốt lỗi phía sau vẫn có thể tạo ra lệch dữ liệu mà chỉ đối soát mới thấy."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao broker transaction chưa thay thế được ranh giới giao dịch nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Broker tự quản lý transaction của mọi hệ thống ngoài"
+            explanation: "Sai vì broker không thể quản lý commit hay rollback cho DB hoặc API của các dịch vụ bên ngoài."
+          - id: "B"
+            answer: "Mọi service đều dùng một cơ sở dữ liệu giao dịch"
+            explanation: "Sai vì mỗi microservice thường sở hữu kho dữ liệu riêng biệt."
+          - id: "C"
+            answer: "Định danh message làm mọi thao tác thành nguyên tử"
+            explanation: "Sai vì ID thông điệp giúp truy vết và khử trùng, không tự gộp nhiều bước phân tán thành một giao dịch nguyên tử."
+          - id: "D"
+            answer: "Các DB và side effect ngoài broker có commit riêng"
+            explanation: "Đúng vì giao dịch của broker chỉ bọc các thao tác đọc/ghi thông điệp bên trong broker; khi nghiệp vụ chạm tới DB riêng hoặc API ngoài, ranh giới giao dịch phải được bảo vệ bằng outbox, inbox, idempotency và Saga."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi broker tạm ngừng, producer nên tránh cách nào để bảo vệ hệ thống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn lượng tồn đọng và báo lỗi quá tải có kiểm soát"
+            explanation: "Sai vì đây là biện pháp tốt (backpressure/bounded buffer) giúp tránh sập ứng dụng producer khi broker gián đoạn."
+          - id: "B"
+            answer: "Đệm không giới hạn trong RAM khi broker chưa phục hồi"
+            explanation: "Đúng vì cần tránh tích trữ vô hạn thông điệp trong bộ nhớ RAM khi broker mất kết nối kéo dài; điều này nhanh chóng gây cạn bộ nhớ (OOM), làm sập dịch vụ producer và mất toàn bộ hàng đợi tạm trong RAM."
+          - id: "C"
+            answer: "Đặt timeout và điều tiết tốc độ publish trở lại"
+            explanation: "Sai vì đặt timeout và điều tiết tốc độ (circuit breaker/rate control) là cách bảo vệ hợp lý khi broker yếu hoặc mới phục hồi."
+          - id: "D"
+            answer: "Sử dụng outbox hoặc bộ đệm bền vững khi thích hợp"
+            explanation: "Sai vì lưu tạm vào bảng outbox bền vững là giải pháp an toàn giúp tránh mất dữ liệu khi broker tạm ngừng."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Bộ chỉ số nào thường giúp phát hiện consumer không theo kịp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tốc độ publish, dung lượng broker và cache hit rate"
+            explanation: "Sai vì cache hit rate và dung lượng đĩa không đo trực tiếp tốc độ tiêu thụ tương đối so với tốc độ vào của consumer."
+          - id: "B"
+            answer: "Số consumer, retry count và thời gian phản hồi broker"
+            explanation: "Sai vì số consumer không nói lên việc chúng có xử lý kịp lượng tồn đọng đang tích tụ hay không."
+          - id: "C"
+            answer: "Publish ack rate, lỗi kết nối và CPU tổng server"
+            explanation: "Sai vì các chỉ số này không đo trực tiếp độ trễ và độ tồn đọng trên hàng đợi/partition của consumer."
+          - id: "D"
+            answer: "Lag, tuổi message chưa xử lý và throughput xử lý"
+            explanation: "Đúng vì `consumer lag` tăng dần, tuổi của thông điệp cũ nhất chưa xử lý kéo dài và throughput xử lý thấp hơn tốc độ publish là những tín hiệu trực tiếp cho thấy consumer đang tụt hậu."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi DLQ tăng nhanh, thông tin nào nên có trong cảnh báo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số message publish, số partition và publish ack rate"
+            explanation: "Sai vì các chỉ số phía producer không cho biết lý do vì sao thông điệp bị từ chối và đổ sang DLQ."
+          - id: "B"
+            answer: "Backlog queue chính, tuổi message và tốc độ publish"
+            explanation: "Sai vì chỉ nhìn hàng đợi chính không nêu được nguyên nhân lỗi và dịch vụ consumer nào đang đẩy dữ liệu vào DLQ."
+          - id: "C"
+            answer: "Tốc độ DLQ, loại lỗi và consumer liên quan"
+            explanation: "Đúng vì cảnh báo cần nêu rõ mức độ tăng/tốc độ vào DLQ, nhóm nguyên nhân lỗi (exception/error code) và tên consumer/topic liên quan để đội trực xử lý đúng điểm nghẽn ngay lập tức."
+          - id: "D"
+            answer: "Retry count, throughput producer và thời gian kết nối"
+            explanation: "Sai vì các thông số này thiếu tên consumer bị lỗi và phân loại nguyên nhân đẩy vào DLQ."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Nếu DLQ chứa dữ liệu cá nhân, cách vận hành phù hợp hơn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho consumer nội bộ quyền đọc DLQ theo topic chung"
+            explanation: "Sai vì mở quyền đọc rộng rãi cho các dịch vụ không liên quan làm tăng nguy cơ rò rỉ dữ liệu cá nhân (PII)."
+          - id: "B"
+            answer: "Sao chép DLQ sang staging mà không khử thông tin cá nhân"
+            explanation: "Sai vì đưa dữ liệu thật chứa PII sang môi trường staging kém bảo mật hơn vi phạm quy định bảo vệ dữ liệu."
+          - id: "C"
+            answer: "Ghi payload lỗi vào log tập trung, chỉ giới hạn nhóm đọc"
+            explanation: "Sai vì ghi nguyên văn PII vào hệ thống log tập trung vẫn làm tăng bề mặt lộ lọt dữ liệu và khó tuân thủ thời hạn xóa dữ liệu."
+          - id: "D"
+            answer: "Giới hạn quyền truy cập và che dữ liệu nhạy cảm trong log"
+            explanation: "Đúng vì DLQ có thể chứa payload gốc phục vụ khôi phục nên cần kiểm soát chặt ACL/quyền xem DLQ, mã hóa lưu trữ, đặt chính sách giữ ngắn hạn và che mờ PII khi ghi log chẩn đoán."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Integration test cho at-least-once nên kiểm thử tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Producer phát một message thành công khi mạng ổn định"
+            explanation: "Sai vì kịch bản bình thường không kiểm tra được hành vi phát lại và chống trùng khi có sự cố."
+          - id: "B"
+            answer: "Ghi DB thành công rồi crash trước ack và nhận lại"
+            explanation: "Đúng vì kịch bản mô phỏng đúng điểm đứt gãy nguy hiểm nhất của at-least-once, chứng minh khi broker giao lại thông điệp đã xử lý thì hệ thống vẫn chống trùng thành công mà không tạo dữ liệu kép."
+          - id: "C"
+            answer: "Kiểm tra đọc ghi payload JSON trong một hàm đơn lẻ"
+            explanation: "Sai vì kiểm tra serialize/deserialize chỉ là unit test cục bộ, không đụng tới ranh giới ack của broker và DB."
+          - id: "D"
+            answer: "Kiểm tra kết nối tới broker mà không gọi consumer"
+            explanation: "Sai vì không chạy qua luồng consumer nên không xác minh được logic xử lý và ack/retry."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Kiểm thử độ bền broker nên bao gồm kịch bản nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dừng consumer khi mọi node broker vẫn hoạt động"
+            explanation: "Sai vì kịch bản này chỉ kiểm tra hàng đợi tích lũy khi consumer nghỉ, chưa kiểm tra khả năng giữ dữ liệu của broker khi node lưu trữ bị lỗi."
+          - id: "B"
+            answer: "Đổi leader trong cụm khi queue chưa nhận message"
+            explanation: "Sai vì khi chưa có thông điệp được publish và ack thì không chứng minh được thông điệp đã xác nhận có được bảo toàn qua sự cố hay không."
+          - id: "C"
+            answer: "Dừng node đã nhận publish rồi thử khôi phục"
+            explanation: "Đúng vì cho producer publish và nhận ack xong rồi dừng/restart đột ngột node broker đã tiếp nhận sẽ kiểm chứng thực tế xem cấu hình durability và replication có giữ được thông điệp khi khôi phục hay không."
+          - id: "D"
+            answer: "Đo throughput publish khi cả cụm broker khỏe mạnh"
+            explanation: "Sai vì đo thông lượng trong trạng thái bình thường là benchmark hiệu năng, không phải kiểm thử độ bền trước sự cố."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Để xác minh hiệu quả idempotency từ đầu tới cuối, cần đo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message ID xuất hiện đúng một lần trong broker log"
+            explanation: "Sai vì trong hệ thống at-least-once, cùng một message ID hoàn toàn có thể bị gửi lại nhiều lần; mục tiêu của idempotency là bảo đảm an toàn *ngay cả khi* nó xuất hiện nhiều lần."
+          - id: "B"
+            answer: "Các lần retry đều nhận cùng mã ack từ broker"
+            explanation: "Sai vì ack từ broker chỉ xác nhận tầng truyền tải nhận được gói tin, không chứng minh nghiệp vụ phía sau không bị lặp."
+          - id: "C"
+            answer: "Consumer xử lý tuần tự theo partition đã chọn"
+            explanation: "Sai vì xử lý tuần tự giữ đúng thứ tự nhưng không ngăn việc cùng một thông điệp bị thực thi lặp hai lần khi phát lại."
+          - id: "D"
+            answer: "Nhiều lần giao cùng ID chỉ tạo một tác dụng phụ"
+            explanation: "Đúng vì thước đo chuẩn xác nhất của idempotency đầu-cuối là kiểm chứng tổng số bản ghi được tạo, số tiền cộng/trừ hoặc thông báo phát đi chỉ xảy ra đúng một lần bất chấp số lần thông điệp cùng ID được giao lại."
+        correctAnswerId: "D"

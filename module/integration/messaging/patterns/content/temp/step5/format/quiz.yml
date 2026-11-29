@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Kênh thông điệp, Biến đổi và Định tuyến cơ bản (EIP)"
+    questions:
+      - index: 0
+        question: "Với Point-to-Point Channel và nhiều competing consumer, mỗi thông điệp thường được phân phối thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thông điệp lần lượt đi qua mọi consumer trong nhóm"
+            explanation: "Sai vì trong mô hình Point-to-Point Channel, một thông điệp chỉ giao cho một consumer xử lý để chia tải chứ không chuyển dây chuyền qua tất cả các consumer."
+          - id: B
+            answer: "Một thông điệp được một consumer trong nhóm xử lý"
+            explanation: "Đúng vì mẫu Point-to-Point kết hợp Competing Consumers bảo đảm mỗi thông điệp trên hàng đợi được phân phối tới tối đa một consumer đang lắng nghe để xử lý song song mà không trùng lặp."
+          - id: C
+            answer: "Mọi consumer trong nhóm đều nhận cùng một bản sao"
+            explanation: "Sai vì phát cùng một bản sao tới mọi bên nhận là đặc trưng của Publish-Subscribe Channel, không phải Point-to-Point Channel."
+          - id: D
+            answer: "Mỗi consumer đọc bản sao độc lập của cả luồng"
+            explanation: "Sai vì đọc bản sao độc lập toàn bộ luồng dữ liệu xảy ra khi các subscriber tách biệt nhau trên kênh Publish-Subscribe, không phải các competing consumer dùng chung một hàng đợi."
+        correctAnswerId: B
+      - index: 1
+        question: "Với Publish-Subscribe Channel, mỗi subscriber độc lập được phục vụ theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi subscriber có thể nhận bản sao của cùng sự kiện"
+            explanation: "Đúng vì Publish-Subscribe Channel phân phát mỗi sự kiện tới tất cả các subscriber độc lập đang đăng ký (mỗi bên có hàng đợi/offset riêng) để tự xử lý theo nghiệp vụ của mình."
+          - id: B
+            answer: "Chỉ subscriber đầu tiên được phép nhận sự kiện mới"
+            explanation: "Sai vì giao duy nhất cho một bên nhận là cơ chế của Point-to-Point Channel chứ không phải Publish-Subscribe."
+          - id: C
+            answer: "Subscriber phải dùng chung một offset trên mọi topic"
+            explanation: "Sai vì mỗi subscriber độc lập duy trì vị trí đọc (offset/subscription) riêng để không ảnh hưởng lẫn nhau."
+          - id: D
+            answer: "Sự kiện chỉ phát sau khi subscriber trước đã xử lý"
+            explanation: "Sai vì Publish-Subscribe phân phối sự kiện bất đồng bộ và độc lập tới các subscriber, không chờ subscriber này xong mới phát cho subscriber khác."
+        correctAnswerId: A
+      - index: 2
+        question: "Lợi ích chính của Message Channel giữa hai hệ thống độc lập là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm mọi thông điệp đều được xử lý đúng một lần"
+            explanation: "Sai vì kênh thông điệp mặc định thường chỉ hỗ trợ at-least-once hoặc at-most-once; xử lý đúng một lần (exactly-once) đòi hỏi thêm cơ chế chống trùng hoặc transaction đầu-cuối."
+          - id: B
+            answer: "Loại bỏ nhu cầu kiểm tra lỗi nghiệp vụ của bên nhận"
+            explanation: "Sai vì bên nhận vẫn phải xác thực dữ liệu, xử lý lỗi nghiệp vụ và cô lập thông điệp hỏng bất kể dùng kênh trung gian nào."
+          - id: C
+            answer: "Tách sự hiện diện tức thời của bên gửi và bên nhận"
+            explanation: "Đúng vì Message Channel đóng vai trò lớp đệm bất đồng bộ (temporal decoupling), cho phép bên gửi tiếp tục phát thông điệp ngay cả khi bên nhận tạm thời bận hoặc ngoại tuyến."
+          - id: D
+            answer: "Buộc hai hệ thống luôn cùng dùng một schema dữ liệu"
+            explanation: "Sai vì các hệ thống độc lập thường có mô hình dữ liệu riêng và có thể kết hợp Message Translator để chuyển đổi schema qua lại."
+        correctAnswerId: C
+      - index: 3
+        question: "Một đối tác gửi trường `cust_no`, hệ thống đích dùng `customerId`; pattern nào phù hợp để đổi cấu trúc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Aggregator gộp nhiều thông điệp thành một kết quả"
+            explanation: "Sai vì Aggregator dùng để gom nhiều thông điệp liên quan thành một thông điệp tổng hợp, không dùng để đổi tên trường hay cấu trúc dữ liệu."
+          - id: B
+            answer: "Content-Based Router chọn kênh theo giá trị trường"
+            explanation: "Sai vì Content-Based Router chỉ điều hướng thông điệp đi tới kênh phù hợp dựa trên nội dung chứ không biến đổi schema dữ liệu."
+          - id: C
+            answer: "Message Translator đổi schema giữa hai hệ thống"
+            explanation: "Đúng vì Message Translator thực hiện chuyển đổi định dạng, tên trường (`cust_no` sang `customerId`) hoặc cấu trúc payload giữa hai hệ thống không đồng nhất."
+          - id: D
+            answer: "Wire Tap sao chép thông điệp sang hệ thống giám sát"
+            explanation: "Sai vì Wire Tap chỉ tạo bản sao thông điệp để quan sát hoặc audit trên kênh phụ mà không chỉnh sửa schema cho hệ thống đích."
+        correctAnswerId: C
+      - index: 4
+        question: "Đơn hàng có `region=EU` phải đi kênh EU, còn khu vực khác đi kênh mặc định; pattern nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Recipient List gửi một message tới nhiều bên nhận"
+            explanation: "Sai vì Recipient List phân phát cùng một thông điệp tới một danh sách nhiều đích nhận đồng thời, không phải chọn một nhánh duy nhất theo điều kiện."
+          - id: B
+            answer: "Content-Based Router chọn kênh theo nội dung"
+            explanation: "Đúng vì Content-Based Router kiểm tra giá trị nội dung thông điệp (`region=EU`) để định tuyến thông điệp sang đúng một kênh đích tương ứng hoặc kênh mặc định."
+          - id: C
+            answer: "Message Filter bỏ mọi message không trùng điều kiện"
+            explanation: "Sai vì Message Filter chỉ giữ lại thông điệp đạt điều kiện và loại bỏ phần còn lại, không điều hướng các nhóm khác nhau sang kênh mặc định."
+          - id: D
+            answer: "Resequencer sắp thông điệp theo số thứ tự đã có"
+            explanation: "Sai vì Resequencer dùng để sắp xếp lại trình tự thông điệp đến lệch thứ tự chứ không phân nhánh theo khu vực."
+        correctAnswerId: B
+      - index: 5
+        question: "Một sự kiện cần gửi đến cả kho báo cáo và dịch vụ cảnh báo theo danh sách cấu hình; pattern nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Message Filter từ chối thông điệp theo predicate"
+            explanation: "Sai vì Message Filter chỉ lọc loại bỏ thông điệp không thỏa mãn điều kiện chứ không nhân bản gửi tới nhiều đích."
+          - id: B
+            answer: "Recipient List gửi thông điệp tới nhiều đích"
+            explanation: "Đúng vì Recipient List xác định danh sách kênh nhận theo cấu hình hoặc quy tắc động rồi chuyển bản sao thông điệp tới tất cả các đích đó (kho báo cáo và dịch vụ cảnh báo)."
+          - id: C
+            answer: "Claim Check thay nội dung lớn bằng một token tra cứu"
+            explanation: "Sai vì Claim Check dùng để giảm tải kích thước thông điệp lớn qua kênh bằng cách lưu ngoài và truyền mã tham chiếu, không phải mẫu phân phối đa đích."
+          - id: D
+            answer: "Content-Based Router chọn một kênh phù hợp duy nhất"
+            explanation: "Sai vì Content-Based Router định tuyến thông điệp vào duy nhất một kênh phù hợp trong số các nhánh thay vì gửi đồng thời tới nhiều đích."
+        correctAnswerId: B
+      - index: 6
+        question: "Hệ thống chỉ chuyển tiếp các event có `isValid=true`, còn event khác bị loại theo chính sách; dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Aggregator nối các phản hồi thành một thông điệp chung"
+            explanation: "Sai vì Aggregator gộp nhiều thông điệp có liên hệ lại thành một kết quả duy nhất chứ không lọc bỏ thông điệp không đạt điều kiện."
+          - id: B
+            answer: "Content Enricher gọi nguồn ngoài để thêm dữ liệu vào"
+            explanation: "Sai vì Content Enricher bổ sung thêm thông tin còn thiếu vào thông điệp hiện có chứ không loại bỏ sự kiện theo predicate."
+          - id: C
+            answer: "Splitter tách message lớn thành nhiều message nhỏ"
+            explanation: "Sai vì Splitter phân rã một thông điệp tổng hợp thành nhiều phần nhỏ hơn để xử lý chứ không thực hiện lọc sự kiện."
+          - id: D
+            answer: "Message Filter chỉ cho message thỏa điều kiện đi tiếp"
+            explanation: "Đúng vì Message Filter đánh giá biểu thức điều kiện (`isValid=true`) trên từng thông điệp để chuyển tiếp những thông điệp hợp lệ và loại bỏ phần còn lại."
+        correctAnswerId: D
+      - index: 7
+        question: "Cần sao chép thông điệp sang kênh audit mà không thay đổi tuyến xử lý chính; pattern nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Recipient List thay thế kênh chính bằng nhiều kênh"
+            explanation: "Sai vì Recipient List tham gia trực tiếp vào việc phân phát nghiệp vụ tới nhiều đích chính thức chứ không phải cơ chế lắng nghe phụ không xâm lấn."
+          - id: B
+            answer: "Resequencer hoãn thông điệp để chỉnh lại thứ tự"
+            explanation: "Sai vì Resequencer giữ và sắp xếp lại thứ tự luồng chính theo số sequence chứ không nhân bản sang kênh audit."
+          - id: C
+            answer: "Wire Tap tạo bản sao quan sát trên kênh phụ"
+            explanation: "Đúng vì Wire Tap chặn bắt một bản sao thông điệp đi qua kênh chính để gửi sang kênh phụ phục vụ audit, log hoặc giám sát mà không làm gián đoạn luồng chính."
+          - id: D
+            answer: "Message Translator đổi tên trường trước khi gửi đi"
+            explanation: "Sai vì Message Translator biến đổi cấu trúc payload trên tuyến xử lý chứ không tạo bản sao sang kênh audit."
+        correctAnswerId: C
+      - index: 8
+        question: "Thông điệp thiếu tên khách hàng, nhưng có ID để tra cứu từ CRM trước khi gửi tiếp; chọn pattern nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Aggregator ghép các response không cùng correlation ID"
+            explanation: "Sai vì Aggregator chỉ hợp nhất các thông điệp thuộc cùng một nhóm tương quan sẵn có trên luồng, không tra cứu nguồn ngoài để làm giàu bản tin."
+          - id: B
+            answer: "Content Enricher bổ sung dữ liệu tra cứu từ CRM"
+            explanation: "Đúng vì Content Enricher nhận thông điệp hiện có, dùng khóa định danh sẵn có để truy vấn nguồn dữ liệu ngoài (CRM) rồi hợp nhất thông tin thiếu vào thông điệp trước khi chuyển tiếp."
+          - id: C
+            answer: "Routing Slip đặt danh sách bước xử lý trong header"
+            explanation: "Sai vì Routing Slip mô tả lộ trình các bước cần đi qua trong header chứ không truy vấn CRM để điền thêm trường dữ liệu."
+          - id: D
+            answer: "Message Filter bỏ thông điệp thiếu trường tên khách"
+            explanation: "Sai vì loại bỏ thông điệp sẽ làm mất yêu cầu hợp lệ dù có thể bổ sung dữ liệu đầy đủ từ CRM bằng ID."
+        correctAnswerId: B
+      - index: 9
+        question: "Thông điệp mang payload lớn; muốn lưu payload riêng và luân chuyển mã tham chiếu để lấy lại sau, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Message Filter xóa các trường payload không cần thiết"
+            explanation: "Sai vì Message Filter loại bỏ cả thông điệp không đạt điều kiện chứ không lưu trữ ngoài và cấp mã tham chiếu để khôi phục payload lớn."
+          - id: B
+            answer: "Wire Tap nhân bản payload sang kênh quan sát phụ"
+            explanation: "Sai vì Wire Tap sao chép nguyên thông điệp sang kênh phụ, thậm chí làm tăng lưu lượng truyền qua hệ thống messaging thay vì giảm tải payload."
+          - id: C
+            answer: "Claim Check lưu nội dung rồi truyền tham chiếu tra cứu"
+            explanation: "Đúng vì Claim Check cất phần payload lớn vào kho lưu trữ ngoài (như object storage/DB), chỉ truyền định danh tham chiếu gọn nhẹ qua kênh thông điệp để dịch vụ cần đến tải lại."
+          - id: D
+            answer: "Content-Based Router chọn tuyến theo kích thước payload"
+            explanation: "Sai vì Content-Based Router chỉ điều hướng dựa trên nội dung chứ không tách phần dữ liệu nặng ra khỏi thông điệp."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Splitter, Aggregator, Resequencer, Scatter-Gather và Định tuyến động"
+    questions:
+      - index: 0
+        question: "Một đơn hàng chứa 20 dòng sản phẩm, cần xử lý song song từng dòng; pattern nào tách message?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Aggregator gom các dòng thành message của đơn hàng"
+            explanation: "Sai vì Aggregator thực hiện chiều ngược lại là gom nhiều thông điệp con thành một thông điệp tổng hợp."
+          - id: B
+            answer: "Message Translator đổi schema của nguyên đơn hàng"
+            explanation: "Sai vì Message Translator vẫn giữ số lượng là một thông điệp sau khi chuyển đổi cấu trúc chứ không tách thành 20 thông điệp riêng."
+          - id: C
+            answer: "Resequencer đổi thứ tự các message đã được nhận"
+            explanation: "Sai vì Resequencer sắp xếp lại thứ tự một tập các thông điệp đã tách sẵn, không thực hiện phân tách đơn hàng."
+          - id: D
+            answer: "Splitter tách đơn hàng thành message theo từng dòng"
+            explanation: "Đúng vì Splitter phân rã một thông điệp phức hợp (đơn hàng gồm 20 dòng) thành nhiều thông điệp độc lập (thường kèm correlation ID và sequence metadata) để các consumer xử lý song song."
+        correctAnswerId: D
+      - index: 1
+        question: "Sau khi Splitter phát nhiều dòng đơn hàng, làm sao Aggregator gộp đúng kết quả cùng đơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng correlation key và điều kiện hoàn tất theo đơn"
+            explanation: "Đúng vì Aggregator cần Correlation Strategy (như `orderId`) để gom các phần thuộc đúng một đơn hàng và Completion Strategy (đủ `sequenceSize` hoặc hết timeout) để biết khi nào phát hành kết quả gộp."
+          - id: B
+            answer: "Gộp mọi message nhận trong cùng một giây thành đơn"
+            explanation: "Sai vì gom theo cửa sổ thời gian mù quáng sẽ trộn lẫn dòng sản phẩm của các đơn hàng khác nhau hoặc tách rời một đơn hàng gửi lệch giây."
+          - id: C
+            answer: "Gộp theo tên consumer đang xử lý từng dòng hàng"
+            explanation: "Sai vì các dòng của cùng một đơn hàng thường được nhiều competing consumer khác nhau xử lý song song."
+          - id: D
+            answer: "Dựa vào offset lớn nhất của cả topic để đóng đơn"
+            explanation: "Sai vì offset của topic tăng liên tục theo mọi đơn hàng của hệ thống nên không thể xác định thời điểm hoàn tất của từng đơn riêng lẻ."
+        correctAnswerId: A
+      - index: 2
+        question: "Aggregator mong 8 phản hồi nhưng mới có 7 trước hạn; xử lý nào tránh chờ vô hạn và minh bạch kết quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gộp bảy phản hồi rồi ghi trạng thái là thành công đủ"
+            explanation: "Sai vì đánh dấu thành công đủ khi thiếu phản hồi thứ 8 làm sai lệch sự thật nghiệp vụ và che giấu lỗi mất hoặc trễ dữ liệu."
+          - id: B
+            answer: "Đợi vô thời hạn đến khi đủ tám phản hồi của đơn"
+            explanation: "Sai vì nếu một dịch vụ bị lỗi hoặc thông điệp thứ 8 bị mất, Aggregator sẽ treo vĩnh viễn và rò rỉ bộ nhớ trạng thái."
+          - id: C
+            answer: "Hết hạn chờ và báo kết quả còn thiếu phản hồi"
+            explanation: "Đúng vì cấu hình timeout (group timeout) cho phép Aggregator giải phóng nhóm chờ đúng hạn và xuất kết quả từng phần kèm cờ báo thiếu hoặc chuyển sang nhánh xử lý lỗi rõ ràng."
+          - id: D
+            answer: "Tự tạo phản hồi thứ tám rồi coi là đã xử lý đủ"
+            explanation: "Sai vì bịa dữ liệu phản hồi giả sẽ gây sai sót nghiêm trọng về nghiệp vụ và toàn vẹn hệ thống."
+        correctAnswerId: C
+      - index: 3
+        question: "Các message có số thứ tự 1, 3, 2 đến kênh; pattern nào phục hồi thứ tự trước khi xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Resequencer giữ tạm và phát theo sequence hợp lệ"
+            explanation: "Đúng vì Resequencer dùng bộ đệm tạm (buffer) để giữ lại thông điệp số 3 khi chưa thấy số 2, rồi chỉ phát hành theo đúng chuỗi 1, 2, 3 khi đủ phần tử liên tiếp."
+          - id: B
+            answer: "Wire Tap sao chép cả ba message sang kênh phụ"
+            explanation: "Sai vì Wire Tap chỉ sao chép nguyên trạng luồng thông điệp sang kênh giám sát chứ không sắp xếp lại thứ tự."
+          - id: C
+            answer: "Message Filter loại message có sequence nhỏ hơn"
+            explanation: "Sai vì loại bỏ thông điệp số 2 khi đã nhận số 3 sẽ làm mất dữ liệu thay vì khôi phục đúng trình tự."
+          - id: D
+            answer: "Splitter chia mỗi message thành nhiều phần nhỏ hơn"
+            explanation: "Sai vì Splitter tách thông điệp lớn thành các phần nhỏ hơn chứ không sắp xếp thứ tự các thông điệp hiện có."
+        correctAnswerId: A
+      - index: 4
+        question: "Gửi cùng một yêu cầu báo giá đến nhiều nhà cung cấp rồi tổng hợp các phản hồi; pattern nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Message Filter chỉ cho phản hồi đầu tiên đi tiếp"
+            explanation: "Sai vì Message Filter chỉ lọc bỏ các thông điệp không đạt điều kiện chứ không điều phối gửi broadcast yêu cầu và tổng hợp câu trả lời."
+          - id: B
+            answer: "Claim Check lưu phản hồi và chuyển token cho bên gửi"
+            explanation: "Sai vì Claim Check dùng để lưu trữ payload nặng bên ngoài kênh truyền chứ không dùng cho kịch bản hỏi nhiều bên rồi gộp phản hồi."
+          - id: C
+            answer: "Resequencer đổi thứ tự phản hồi theo khóa message"
+            explanation: "Sai vì Resequencer chỉ sắp xếp lại thứ tự thông điệp dựa trên số sequence chứ không phát yêu cầu tới nhiều nhà cung cấp."
+          - id: D
+            answer: "Scatter-Gather phân phát và gom các câu trả lời"
+            explanation: "Đúng vì Scatter-Gather kết hợp phát tán yêu cầu tới nhiều bên nhận (Recipient List / Publish-Subscribe) và dùng Aggregator để thu thập, so sánh hoặc chọn kết quả tốt nhất từ các phản hồi."
+        correctAnswerId: D
+      - index: 5
+        question: "Mỗi message mang danh sách bước `validate → enrich → publish` để đi lần lượt; pattern nào mô tả cách định tuyến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Wire Tap tạo bản sao để phục vụ theo dõi luồng"
+            explanation: "Sai vì Wire Tap chỉ nhân bản dữ liệu sang kênh quan sát mà không điều khiển chuỗi các bước xử lý tuần tự của thông điệp."
+          - id: B
+            answer: "Content-Based Router chỉ chọn kênh theo một rule"
+            explanation: "Sai vì Content-Based Router định tuyến tại một điểm dựa trên nội dung dữ liệu chứ không đính kèm sẵn lộ trình tuần tự nhiều chặng trong thông điệp."
+          - id: C
+            answer: "Routing Slip mang lộ trình xử lý qua các bước"
+            explanation: "Đúng vì Routing Slip gắn danh sách tuần tự các trạm xử lý vào metadata của thông điệp; mỗi bước hoàn tất sẽ đọc bước kế tiếp trong slip và chuyển tiếp thông điệp tới đó."
+          - id: D
+            answer: "Recipient List phát một lúc tới các đích độc lập"
+            explanation: "Sai vì Recipient List gửi song song cùng bản sao tới nhiều đích một lúc, trái ngược với chuỗi xử lý tuần tự từng bước của Routing Slip."
+        correctAnswerId: C
+      - index: 6
+        question: "Luồng cần chọn bước tiếp theo từ registry có thể đổi quy tắc khi chạy; pattern nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Static Router buộc cấu hình tuyến được tạo lúc build"
+            explanation: "Sai vì cấu hình cố định lúc build hoặc khởi động không thể tự cập nhật theo danh sách quy tắc thay đổi ở registry khi đang chạy."
+          - id: B
+            answer: "Dynamic Router tra cứu điểm đến tại thời điểm chạy"
+            explanation: "Đúng vì Dynamic Router duy trì bảng quy tắc định tuyến (control channel/registry) có thể cập nhật động lúc runtime để quyết định bước tiếp theo cho từng thông điệp."
+          - id: C
+            answer: "Splitter tách message ra trước khi biết điểm đến"
+            explanation: "Sai vì Splitter chỉ chia nhỏ payload, không giải quyết bài toán tra cứu tuyến đích động từ registry."
+          - id: D
+            answer: "Aggregator chọn điểm đến từ số phản hồi đã nhận"
+            explanation: "Sai vì Aggregator gom các phản hồi lại thành một kết quả chứ không phải thành phần tra cứu lộ trình định tuyến động."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Request–Reply bất đồng bộ, Idempotency và Outbox/Inbox"
+    questions:
+      - index: 0
+        question: "Hai request bất đồng bộ trả lời không theo thứ tự gửi; dùng field nào để ghép từng reply đúng request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Timestamp bên gửi để xác định duy nhất yêu cầu cũ"
+            explanation: "Sai vì hai request gửi sát nhau hoặc ở nhiều máy khác nhau có thể trùng timestamp nên không đủ độ tin cậy để đối chiếu."
+          - id: B
+            answer: "Tên consumer nhận reply để tìm request đã phát"
+            explanation: "Sai vì một consumer nhận reply xử lý phản hồi của rất nhiều request khác nhau nên tên consumer không phân biệt được từng yêu cầu."
+          - id: C
+            answer: "Message ID mới của reply làm ID cho request bất kỳ"
+            explanation: "Sai vì Message ID của thông điệp trả lời do bên phản hồi tự sinh mới nên bên gửi ban đầu không thể biết trước để đối chiếu."
+          - id: D
+            answer: "Correlation ID ghép reply với request tương ứng"
+            explanation: "Đúng vì theo mẫu Request-Reply với Return Address và Correlation Identifier, bên trả lời sao chép ID của request gốc vào trường Correlation ID của reply để bên gửi khớp chính xác."
+        correctAnswerId: D
+      - index: 1
+        question: "Một request bất đồng bộ phải chỉ nơi nhận phản hồi; metadata nào thường được truyền kèm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Audit channel để broker tự xử lý kết quả nghiệp vụ"
+            explanation: "Sai vì kênh audit dùng để lưu vết hoặc kiểm toán chứ không phải nơi tiếp nhận kết quả trả về cho bên gửi request."
+          - id: B
+            answer: "Dead-letter channel để mọi phản hồi trả về khi thành công"
+            explanation: "Sai vì Dead-Letter Channel chỉ tiếp nhận thông điệp lỗi không thể xử lý hoặc hết hạn, không phải kênh nhận phản hồi thành công."
+          - id: C
+            answer: "Wire-tap channel để client tự lấy mọi phản hồi mới"
+            explanation: "Sai vì Wire Tap dùng để sao chép thông điệp phục vụ giám sát, không phải metadata chỉ định địa chỉ phản hồi."
+          - id: D
+            answer: "Reply-to channel để bên xử lý gửi phản hồi đúng nơi"
+            explanation: "Đúng vì Return Address (thường là header `Reply-To`) cho bên nhận biết chính xác hàng đợi hoặc kênh phản hồi cần gửi câu trả lời về."
+        correctAnswerId: D
+      - index: 2
+        question: "Client đã timeout request–reply nhưng reply cũ đến muộn; xử lý nào tránh áp vào request khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng reply muộn để hoàn tất request mới nhất còn chờ"
+            explanation: "Sai vì ghép nhầm kết quả của yêu cầu cũ đã quá hạn cho một yêu cầu mới hoàn toàn khác sẽ gây hỏng dữ liệu nghiêm trọng."
+          - id: B
+            answer: "Dựa thứ tự nhận reply để ghép vào request gần nhất"
+            explanation: "Sai vì trong giao tiếp bất đồng bộ, phản hồi có thể đến lệch thứ tự hoặc trễ hạn nên không thể ghép dựa trên thứ tự đến."
+          - id: C
+            answer: "Dựa correlation ID và trạng thái để bỏ reply muộn"
+            explanation: "Đúng vì client lưu bảng ánh xạ `correlationId -> trạng thái yêu cầu` (và xóa hoặc đánh dấu đã timeout khi hết hạn), nên khi reply muộn tới sẽ không khớp với yêu cầu đang chờ nào và được loại bỏ an toàn."
+          - id: D
+            answer: "Gửi lại reply cũ cho mọi request chưa có kết quả"
+            explanation: "Sai vì phát tán nhầm một phản hồi cũ sang các request khác làm sai lệch kết quả trên diện rộng."
+        correctAnswerId: C
+      - index: 3
+        question: "Một consumer có thể nhận lại cùng event sau retry; Idempotent Receiver nên thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số worker để cùng xử lý mọi bản sao cùng lúc"
+            explanation: "Sai vì chạy song song các bản sao trùng lặp thậm chí gây race condition và nhân đôi hiệu ứng nghiệp vụ."
+          - id: B
+            answer: "Đổi channel mỗi lần retry để không gặp lại message"
+            explanation: "Sai vì bản chất của retry trên kênh tin cậy là phát lại thông điệp cũ; đổi channel không giải quyết việc khử trùng tại receiver."
+          - id: C
+            answer: "Tạo ID ngẫu nhiên mới cho mỗi lần nhận message cũ"
+            explanation: "Sai vì tạo ID mới cho từng lần nhận sẽ làm mọi bản sao trông như sự kiện mới, phá hỏng cơ chế chống trùng lặp."
+          - id: D
+            answer: "Dedup theo ID ổn định trước khi ghi hiệu ứng nghiệp vụ"
+            explanation: "Đúng vì Idempotent Receiver kiểm tra mã định danh duy nhất ổn định của thông điệp (như `eventId` hoặc `idempotencyKey`) trong kho lưu trữ bền vững trước khi thực thi thay đổi trạng thái nghiệp vụ."
+        correctAnswerId: D
+      - index: 4
+        question: "Kênh cần chịu được consumer tạm offline mà không mất message đã được nhận; nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu message bền vững và xác nhận sau xử lý phù hợp"
+            explanation: "Đúng vì kết hợp Guaranteed Delivery (lưu thông điệp ra đĩa bền vững trên broker/queue) và gửi ACK chỉ sau khi consumer xử lý xong bảo đảm message không bị mất nếu consumer offline hoặc sập giữa chừng."
+          - id: B
+            answer: "Tự đánh dấu đã xử lý khi consumer bắt đầu đọc message"
+            explanation: "Sai vì ACK ngay lúc vừa đọc (auto-ack sớm) khiến thông điệp bị xóa khỏi hàng đợi trước khi xử lý xong, dẫn tới mất dữ liệu nếu consumer tắt đột ngột."
+          - id: C
+            answer: "Chỉ lưu message trong RAM và giảm thời gian retry"
+            explanation: "Sai vì lưu trong RAM sẽ làm mất toàn bộ thông điệp tồn đọng nếu broker khởi động lại trong lúc consumer đang offline."
+          - id: D
+            answer: "Xóa message khi producer vừa gửi vào kết nối mạng"
+            explanation: "Sai vì xóa thông điệp trước khi consumer xác nhận hoàn tất xử lý sẽ gây mất dữ liệu ngay khi consumer vắng mặt."
+        correctAnswerId: A
+      - index: 5
+        question: "Service lưu đơn hàng và phát sự kiện `OrderCreated`; pattern nào tránh lỗi ghi DB thành công nhưng phát event thất bại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Recipient List phát cùng event tới hai broker độc lập"
+            explanation: "Sai vì gửi tới hai broker vẫn tách rời khỏi transaction cục bộ của cơ sở dữ liệu nghiệp vụ, không giải quyết bài toán dual-write."
+          - id: B
+            answer: "Wire Tap nhân đôi event trước khi service lưu đơn"
+            explanation: "Sai vì phát event trước khi lưu đơn có thể tạo ra sự kiện ma nếu bước commit DB sau đó bị rollback."
+          - id: C
+            answer: "Transactional Outbox lưu đơn và event cùng transaction"
+            explanation: "Đúng vì Transactional Outbox ghi bản ghi nghiệp vụ (đơn hàng) và bản ghi sự kiện (`OrderCreated` vào bảng outbox) trong cùng một local ACID transaction, sau đó tiến trình relay bất đồng bộ đọc outbox phát ra broker."
+          - id: D
+            answer: "Message Filter chỉ phát event có đủ dữ liệu đơn"
+            explanation: "Sai vì Message Filter chỉ lọc thông điệp đã có trên kênh, không giải quyết sự mất đồng bộ giữa commit DB và gửi thông điệp mạng."
+        correctAnswerId: C
+      - index: 6
+        question: "Publisher đọc outbox, gửi event rồi crash trước khi đánh dấu đã gửi; điều nào cần được dự liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Broker tự hoàn tác event khi outbox chưa đổi trạng thái"
+            explanation: "Sai vì broker không có quyền truy cập hay hoàn tác giao dịch đã gửi chỉ vì bảng outbox phía producer chưa kịp cập nhật cột trạng thái."
+          - id: B
+            answer: "Consumer luôn nhận đúng một lần nhờ outbox database"
+            explanation: "Sai vì lỗi sập ngay sau khi gửi nhưng trước khi đánh dấu đã gửi chính là nguyên nhân khiến outbox publisher cung cấp ngữ nghĩa at-least-once chứ không phải tự động exactly-once tới consumer."
+          - id: C
+            answer: "Event chắc chắn bị mất nên phải hủy đơn hàng vừa tạo"
+            explanation: "Sai vì bản ghi vẫn nằm nguyên trong bảng outbox ở trạng thái chưa gửi nên khi publisher khởi động lại sẽ gửi tiếp được, không hề bị mất."
+          - id: D
+            answer: "Event có thể phát lại nên consumer cần chống trùng"
+            explanation: "Đúng vì khi publisher khởi động lại và thấy bản ghi outbox chưa đánh dấu đã gửi, nó sẽ phát lại event đó; do vậy consumer (hoặc Inbox pattern) phải xử lý idempotent theo event ID."
+        correctAnswerId: D
+      - index: 7
+        question: "Consumer vừa cập nhật số dư vừa cần ghi nhận event ID đã xử lý; cách nào hỗ trợ chống trùng an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ giữ inbox ID trong bộ nhớ của worker đang chạy"
+            explanation: "Sai vì lưu trong RAM sẽ mất hết lịch sử chống trùng khi worker khởi động lại hoặc khi có nhiều replica consumer cùng xử lý."
+          - id: B
+            answer: "Lưu inbox ID sau khi gửi ACK, tách khỏi cập nhật số dư"
+            explanation: "Sai vì tách thành hai bước riêng khiến nếu crash xảy ra giữa cập nhật số dư và lưu inbox ID, lần nhận lại sau vẫn cộng/trừ số dư thêm lần nữa."
+          - id: C
+            answer: "Tạo inbox ID mới mỗi lần retry để dễ thống kê lần nhận"
+            explanation: "Sai vì thay đổi ID mỗi lần retry làm mất khả năng phát hiện đây là cùng một sự kiện đã xử lý."
+          - id: D
+            answer: "Lưu inbox ID cùng cập nhật trong một transaction"
+            explanation: "Đúng vì mẫu Inbox Pattern chèn `eventId` vào bảng inbox (có ràng buộc khóa duy nhất) và cập nhật số dư trong cùng một local database transaction, bảo đảm hoặc cả hai cùng thành công hoặc cùng rollback."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Xử lý lỗi, Dead-Letter Channel và Saga Pattern"
+    questions:
+      - index: 0
+        question: "Đích trả lỗi 503 do quá tải tạm thời; retry nào giảm thêm áp lực lên dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ thông điệp ngay vì lỗi 503 chắc chắn không phục hồi"
+            explanation: "Sai vì mã `503 Service Unavailable` thường phản ánh tình trạng quá tải hoặc bảo trì tạm thời có thể tự phục hồi sau một khoảng ngắn."
+          - id: B
+            answer: "Retry theo backoff có jitter, giới hạn số lần thử"
+            explanation: "Đúng vì tăng dần thời gian chờ (exponential backoff) giúp dịch vụ đích có nhịp thở hồi phục, jitter phân tán tránh các retry dồn cùng lúc và giới hạn số lần thử giúp tránh lặp vô tận."
+          - id: C
+            answer: "Tăng đồng thời số request retry cho mọi consumer"
+            explanation: "Sai vì tăng đồng thời lưu lượng retry khi dịch vụ đang trả `503` chỉ đẩy nhanh tình trạng sập dây chuyền."
+          - id: D
+            answer: "Retry liên tục ngay lập tức để giảm hàng đợi tích lũy"
+            explanation: "Sai vì retry ngay không chờ tạo bão yêu cầu (retry storm) đánh trực tiếp vào dịch vụ vốn đã quá tải."
+        correctAnswerId: B
+      - index: 1
+        question: "Một message có payload sai định dạng và không thể parse dù retry; cần xử lý thế nào để luồng tiếp tục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển sang dead-letter channel kèm ngữ cảnh lỗi"
+            explanation: "Đúng vì tách poison message không thể xử lý sang Dead-Letter Channel cùng lý do lỗi/metadata giúp giải phóng luồng chính mà vẫn bảo toàn dữ liệu để kỹ sư kiểm tra."
+          - id: B
+            answer: "Thử lại vô hạn trên cùng message mà không cách ly"
+            explanation: "Sai vì lỗi sai định dạng payload là lỗi vĩnh viễn không tự khỏi khi retry; thử lại vô hạn sẽ làm nghẽn toàn bộ consumer hoặc partition."
+          - id: C
+            answer: "Đánh dấu parse thành công để consumer tiếp tục"
+            explanation: "Sai vì giả lập parse thành công với payload hỏng sẽ gây lỗi dữ liệu hoặc NullPointerException ở các bước nghiệp vụ kế tiếp."
+          - id: D
+            answer: "Bỏ qua message và không ghi bất kỳ dấu vết xử lý"
+            explanation: "Sai vì bỏ qua im lặng không lưu vết khiến dữ liệu bị mất mà không ai biết để khắc phục hoặc thông báo cho nguồn gửi."
+        correctAnswerId: A
+      - index: 2
+        question: "Message parse hợp lệ nhưng không đạt quy tắc dữ liệu đầu vào; pattern nào phù hợp để tách riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Invalid Message Channel nhận thông điệp không hợp lệ"
+            explanation: "Đúng vì trong EIP, Invalid Message Channel chuyên dùng để chuyển hướng các thông điệp dù có thể đọc được nhưng không hợp lệ về ngữ nghĩa/quy tắc nghiệp vụ (validation rule) ra khỏi luồng xử lý chuẩn."
+          - id: B
+            answer: "Reply Channel nhận mọi thông điệp chưa có phản hồi"
+            explanation: "Sai vì Reply Channel dùng để truyền kết quả trả về cho bên gửi trong mô hình Request-Reply, không phải kênh chứa bản tin sai quy tắc đầu vào."
+          - id: C
+            answer: "Wire Tap thay đổi dữ liệu sai trước khi xử lý tiếp"
+            explanation: "Sai vì Wire Tap chỉ sao chép bản tin sang kênh quan sát mà không sửa dữ liệu hay tách riêng bản tin sai."
+          - id: D
+            answer: "Resequencer loại dữ liệu không đạt kiểm tra nghiệp vụ"
+            explanation: "Sai vì Resequencer sắp xếp lại thứ tự các thông điệp theo sequence chứ không làm nhiệm vụ kiểm tra quy tắc nghiệp vụ hay tách thông điệp không hợp lệ."
+        correctAnswerId: A
+      - index: 3
+        question: "Consumer đã retry có giới hạn nhưng thông điệp vẫn lỗi; cách xử lý nào giúp khôi phục về sau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiếp tục retry không hạn định trong luồng chính"
+            explanation: "Sai vì kẹt mãi ở một thông điệp lỗi trong luồng chính sẽ chặn đứng mọi thông điệp hợp lệ phía sau."
+          - id: B
+            answer: "Reset mọi consumer về đầu topic sau mỗi lần lỗi"
+            explanation: "Sai vì tua lại toàn bộ topic không sửa được bản tin lỗi mà còn buộc hệ thống xử lý lại hàng loạt dữ liệu cũ."
+          - id: C
+            answer: "Xóa message thất bại để offset luôn tăng nhanh"
+            explanation: "Sai vì xóa bỏ mà không lưu vào hàng đợi dự phòng sẽ làm mất dữ liệu giao dịch vĩnh viễn không thể khôi phục."
+          - id: D
+            answer: "Đưa vào DLQ kèm lỗi để sửa xong rồi phát lại"
+            explanation: "Đúng vì đẩy thông điệp thất bại vào Dead-Letter Queue (DLQ) kèm stacktrace/nguyên nhân lỗi cho phép phân tích, khắc phục lỗi ở code hoặc dữ liệu rồi redrive/replay lại một cách an toàn."
+        correctAnswerId: D
+      - index: 4
+        question: "Một quy trình đặt hàng gồm giữ tồn kho, thu tiền và tạo vận đơn ở các service riêng; Saga xử lý giao dịch ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đợi mọi service trả về rồi mới ghi từng thay đổi"
+            explanation: "Sai vì các service độc lập cần thực thi và commit trạng thái cục bộ theo từng bước của chuỗi giao dịch chứ không giữ trạng thái lơ lửng không commit."
+          - id: B
+            answer: "Chỉ phát event khi toàn bộ service đã hoàn tất"
+            explanation: "Sai vì chính các bước trung gian trong Saga giao tiếp và kích hoạt nhau qua chuỗi sự kiện hoặc lệnh nối tiếp trước khi toàn quy trình kết thúc."
+          - id: C
+            answer: "Dùng local transaction và hành động bù khi bước lỗi"
+            explanation: "Đúng vì Saga chia giao dịch phân tán thành chuỗi local transaction trên từng service; nếu một bước phía sau thất bại, Saga chạy các compensating transaction ngược lại để hoàn tác về mặt nghiệp vụ."
+          - id: D
+            answer: "Khóa tất cả database bằng một transaction ACID chung"
+            explanation: "Sai vì khóa phân tán kiểu 2PC xuyên nhiều microservice làm giảm mạnh khả năng mở rộng và tính sẵn sàng; Saga ra đời để thay thế mô hình khóa đồng bộ đó."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong saga orchestration, thành phần nào điều phối bước tiếp theo và compensation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một coordinator phát lệnh và theo dõi trạng thái saga"
+            explanation: "Đúng vì ở mô hình Orchestration, một Saga Orchestrator (coordinator) tập trung lưu máy trạng thái, gửi command tới từng service tham gia và kích hoạt lệnh compensation tương ứng khi có bước lỗi."
+          - id: B
+            answer: "Broker phân trang message rồi tự gọi compensation"
+            explanation: "Sai vì message broker chỉ vận chuyển thông điệp chứ không chứa logic nghiệp vụ để tự biết cách hoàn tác từng bước Saga."
+          - id: C
+            answer: "Mỗi service chỉ phát event mà không có điều phối chung"
+            explanation: "Sai vì cách các service tự phản ứng theo event mà không có bộ điều phối trung tâm là mô hình Choreography, không phải Orchestration."
+          - id: D
+            answer: "Một consumer bất kỳ tự thay thứ tự bước của saga"
+            explanation: "Sai vì trình tự các bước tiến và bù trừ trong Orchestration do orchestrator kiểm soát nhất quán, không phải do một consumer tùy ý thay đổi."
+        correctAnswerId: A
+      - index: 6
+        question: "Trong saga choreography, các service phối hợp với nhau chủ yếu bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ một coordinator tập trung ra lệnh cho từng bước"
+            explanation: "Sai vì phụ thuộc một coordinator tập trung ra lệnh là đặc trưng của Saga Orchestration."
+          - id: B
+            answer: "Phát domain event và phản ứng với event liên quan"
+            explanation: "Đúng vì trong Saga Choreography không có nhạc trưởng trung tâm; mỗi service hoàn thành local transaction sẽ phát domain event để các service kế tiếp lắng nghe và thực hiện bước tiếp theo hoặc bù trừ."
+          - id: C
+            answer: "Giữ một transaction database chung xuyên các service"
+            explanation: "Sai vì mỗi service trong Saga quản lý database riêng bằng các local transaction tách biệt."
+          - id: D
+            answer: "Chỉ cập nhật dữ liệu thông qua một API gateway"
+            explanation: "Sai vì API gateway xử lý định tuyến yêu cầu đầu vào cho client chứ không đóng vai trò cơ chế phối hợp giao dịch nội bộ giữa các bước Saga."
+        correctAnswerId: B
+      - index: 7
+        question: "Saga đã thu tiền thành công nhưng bước giữ hàng thất bại; hành động compensation phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xóa event thanh toán trên broker là đủ hoàn tác"
+            explanation: "Sai vì xóa thông điệp trên broker không đảo ngược được khoản tiền đã trừ thực tế ở dịch vụ thanh toán."
+          - id: B
+            answer: "Tạo giao dịch hoàn tiền theo chính sách của dịch vụ"
+            explanation: "Đúng vì bước thu tiền đã commit cục bộ nên compensation trong Saga phải là một giao dịch nghiệp vụ mới (như hoàn tiền/hủy ủy quyền) để trung hòa kết quả trước đó."
+          - id: C
+            answer: "Khôi phục trực tiếp transaction đã commit tại ngân hàng"
+            explanation: "Sai vì một local transaction đã commit (đặc biệt qua cổng thanh toán/ngân hàng bên ngoài) không thể rollback vật lý ở tầng DB."
+          - id: D
+            answer: "Đánh dấu thành công toàn saga dù không giữ được hàng"
+            explanation: "Sai vì đánh dấu thành công khi không có hàng giao sẽ tạo trạng thái bất nhất nghiêm trọng giữa đơn hàng, kho và tiền của khách."
+        correctAnswerId: B
+      - index: 8
+        question: "So với distributed transaction dùng khóa đồng bộ, điểm đặc trưng của Saga là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi bước commit riêng và có nghiệp vụ bù khi cần"
+            explanation: "Đúng vì Saga đạt tính nhất quán cuối cùng (eventual consistency) bằng các local transaction commit ngay từng bước thay vì giữ khóa lâu dài, và dùng hành động bù trừ để khôi phục nhất quán khi gặp lỗi."
+          - id: B
+            answer: "Saga bảo đảm tác dụng bù luôn là rollback vật lý"
+            explanation: "Sai vì hành động bù trong Saga là một giao dịch bù trừ ở mức nghiệp vụ (semantic undo), nên các bước trung gian vẫn từng hiển thị ra ngoài (thiếu tính Isolation của ACID)."
+          - id: C
+            answer: "Coordinator luôn giữ transaction SQL xuyên mọi service"
+            explanation: "Sai vì Saga không giữ transaction SQL xuyên nhiều service; đó là đặc điểm của Two-Phase Commit (2PC)."
+          - id: D
+            answer: "Mọi bước phải giữ khóa database đến lúc saga kết thúc"
+            explanation: "Sai vì ưu điểm lớn của Saga là giải phóng khóa cục bộ ngay sau mỗi bước để tăng độ thông suốt và tránh nghẽn hệ thống."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Thứ tự xử lý, Version/TTL thông điệp và Giám sát End-to-End"
+    questions:
+      - index: 0
+        question: "Cần giữ thứ tự các sự kiện cập nhật cùng `orderId` trên nhiều partition; nên phân vùng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi key mỗi lần gửi để cân bằng các partition hơn"
+            explanation: "Sai vì thay đổi key làm các sự kiện của cùng một đơn hàng rơi vào nhiều partition khác nhau, khiến consumer đọc song song làm đảo thứ tự."
+          - id: B
+            answer: "Đặt key bằng timestamp gửi để có thứ tự toàn cục"
+            explanation: "Sai vì mỗi sự kiện có timestamp khác nhau nên khi hash theo key sẽ bị đẩy sang các partition khác nhau."
+          - id: C
+            answer: "Chia sự kiện luân phiên giữa mọi partition đang có"
+            explanation: "Sai vì chia round-robin phân tán các sự kiện của cùng `orderId` ra nhiều partition và phá vỡ thứ tự theo đơn hàng."
+          - id: D
+            answer: "Dùng orderId làm key để giữ cùng partition"
+            explanation: "Đúng vì sử dụng `orderId` làm partition key kết hợp hàm băm nhất quán bảo đảm mọi cập nhật của cùng một đơn hàng đi vào cùng một partition và được xử lý tuần tự."
+        correctAnswerId: D
+      - index: 1
+        question: "Mỗi event mang snapshot trạng thái đầy đủ với `version` tăng dần; nếu phiên bản 8 đến trước phiên bản 7 do retry, consumer nên bảo vệ state thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi đè state theo event được nhận sau trên mạng"
+            explanation: "Sai vì nếu ghi đè mù quáng khi version 7 đến sau, trạng thái mới hơn (version 8) sẽ bị quay ngược về dữ liệu cũ."
+          - id: B
+            answer: "Chỉ áp dụng snapshot có version lớn hơn state đang lưu"
+            explanation: "Đúng vì kiểm tra điều kiện đơn điệu (`event.version > currentState.version`, thường bằng cập nhật có điều kiện ở DB) giúp bỏ qua an toàn các sự kiện đến muộn hoặc bị lặp."
+          - id: C
+            answer: "Chọn event có kích thước payload lớn hơn để ghi"
+            explanation: "Sai vì kích thước payload không phản ánh độ mới của trạng thái dữ liệu."
+          - id: D
+            answer: "Chọn event được broker đặt offset thấp nhất để ghi"
+            explanation: "Sai vì offset thấp hơn thường thuộc bản ghi cũ hơn hoặc nếu đã xảy ra retry từ producer ở ngoài thì vị trí đến trước trên mạng vẫn không thay thế được chuẩn so sánh `version` nghiệp vụ."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi tăng số competing consumer trong cùng channel, điều gì cần cân nhắc về thứ tự xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không bảo đảm thứ tự toàn cục giữa các key song song"
+            explanation: "Đúng vì khi nhiều consumer xử lý đồng thời các thông điệp/partition khác nhau ở tốc độ khác nhau, thứ tự hoàn tất tổng thể trên toàn kênh không còn được bảo đảm (chỉ giữ thứ tự theo từng partition/key nếu thiết kế đúng)."
+          - id: B
+            answer: "Tăng consumer sẽ tự áp dụng transaction xuyên service"
+            explanation: "Sai vì tăng số lượng worker consumer chỉ tăng mức độ song song tiêu thụ, không tự tạo transaction xuyên suốt nhiều service."
+          - id: C
+            answer: "Mọi consumer tự đồng bộ để giữ thứ tự toàn hệ thống"
+            explanation: "Sai vì các competing consumer xử lý độc lập để tăng throughput; nếu bắt mọi consumer đồng bộ chờ nhau thì sẽ triệt tiêu lợi ích song song."
+          - id: D
+            answer: "Mỗi consumer luôn nhận tất cả thông điệp theo thứ tự"
+            explanation: "Sai vì trong mô hình competing consumer, dữ liệu được chia nhỏ ra cho từng consumer chứ không phải mỗi consumer đều nhận toàn bộ thông điệp."
+        correctAnswerId: A
+      - index: 3
+        question: "Message ID và Correlation ID thường khác vai trò như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Message ID định danh bản tin; Correlation ID ghép request/reply"
+            explanation: "Đúng vì `Message ID` định danh duy nhất cho chính thông điệp hiện tại (hữu ích cho dedup), còn `Correlation ID` liên kết các thông điệp thuộc cùng một luồng hội thoại, saga hoặc cặp request–reply."
+          - id: B
+            answer: "Message ID gắn phiên consumer; Correlation ID là reply-to"
+            explanation: "Sai vì cả hai đều là mã định danh gắn trên thông điệp chứ không phải tên phiên consumer hay địa chỉ kênh `Reply-To`."
+          - id: C
+            answer: "Message ID chung mỗi luồng; Correlation ID đổi khi retry"
+            explanation: "Sai vì thực tế `Correlation ID` giữ nguyên để liên kết xuyên luồng/giao dịch, còn `Message ID` định danh cho từng thông điệp riêng biệt."
+          - id: D
+            answer: "Message ID ghép request/reply; Correlation ID định danh bản tin"
+            explanation: "Sai vì mô tả này đảo ngược vai trò chuẩn giữa `Message ID` và `Correlation ID` trong Enterprise Integration Patterns."
+        correctAnswerId: A
+      - index: 4
+        question: "Một lệnh giữ chỗ chỉ còn hiệu lực trong 30 giây; khi message đến sau hạn nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát lại message cho mọi consumer để tăng cơ hội giữ"
+            explanation: "Sai vì phát tán một lệnh đã quá TTL chỉ làm tốn tài nguyên và thực hiện sai nghiệp vụ đã hết hạn."
+          - id: B
+            answer: "Bỏ thời hạn và thực hiện lệnh như khi mới phát"
+            explanation: "Sai vì thực thi lệnh hết hạn (ví dụ giữ chỗ hoặc thanh toán quá 30 giây) có thể chiếm dụng tồn kho trái phép sau khi phiên người dùng đã hủy."
+          - id: C
+            answer: "Ghi nhận lệnh đã hết hạn, không thực hiện thao tác giữ chỗ"
+            explanation: "Đúng vì kiểm tra hạn sử dụng thông điệp (Message Expiration / TTL) trước khi thực thi giúp bỏ qua an toàn các lệnh quá hạn (có thể chuyển sang kênh hết hạn hoặc log audit) mà không làm sai lệch trạng thái kho."
+          - id: D
+            answer: "Đổi thời điểm tạo message thành lúc consumer nhận"
+            explanation: "Sai vì thay đổi timestamp gốc của thông điệp là gian lận dữ liệu thời gian và vô hiệu hóa cơ chế kiểm soát TTL."
+        correctAnswerId: C
+      - index: 5
+        question: "Muốn theo dõi end-to-end một request qua splitter, nhiều service và aggregator, nên kết hợp tín hiệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo CPU broker, độ trễ từng consumer và số kết nối hoạt động"
+            explanation: "Sai vì các chỉ số hạ tầng tổng quát đó không giúp lần theo dấu vết cụ thể của một request đi qua splitter, các nhánh xử lý và aggregator."
+          - id: B
+            answer: "Gắn trace/correlation ID, theo dõi lag, retry và dòng vào DLQ"
+            explanation: "Đúng vì lan truyền `trace/correlation ID` xuyên suốt các bước giúp nối mạch log/span từ splitter đến aggregator, còn `lag`, số lượt `retry` và lượng thông điệp vào `DLQ` phản ánh tức thời điểm nghẽn hoặc lỗi trong luồng."
+          - id: C
+            answer: "Đo throughput từng service, backlog và số worker đang thực thi"
+            explanation: "Sai vì nếu thiếu trace/correlation ID và cảnh báo retry/DLQ thì không thể cô lập một giao dịch cụ thể bị lỗi hay treo ở nhánh nào."
+          - id: D
+            answer: "Đếm message vào/ra từng channel và thời gian xử lý trung bình"
+            explanation: "Sai vì chỉ đếm lưu lượng trung bình theo kênh không thể truy vết từng yêu cầu cụ thể qua quá trình tách/gộp bất đồng bộ."
+        correctAnswerId: B

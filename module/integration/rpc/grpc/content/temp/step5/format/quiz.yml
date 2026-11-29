@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Hợp đồng .proto, Protocol Buffers và sinh mã Java"
+    questions:
+      - index: 0
+        question: "Trong tệp .proto, khai báo nào mô tả các phương thức RPC do server cung cấp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "service khai báo danh sách phương thức RPC"
+            explanation: "Đúng vì khối `service` trong `.proto` định nghĩa tên dịch vụ cùng các phương thức `rpc`, kiểu request/response và chế độ unary hay streaming."
+          - id: B
+            answer: "message mô tả các trường của dữ liệu truyền"
+            explanation: "Sai vì `message` dùng để khai báo cấu trúc dữ liệu (tên trường, kiểu, field number) chứ không khai báo phương thức RPC của server."
+          - id: C
+            answer: "package xác định không gian tên của schema"
+            explanation: "Sai vì `package` chỉ định namespace để tránh đụng độ tên giữa các `.proto` (và tạo tên đầy đủ service trong gRPC), không liệt kê phương thức RPC."
+          - id: D
+            answer: "enum định nghĩa các giá trị ký hiệu của kiểu"
+            explanation: "Sai vì `enum` chỉ định nghĩa tập hằng số đặt tên có thứ tự số nguyên dùng làm kiểu dữ liệu cho trường trong `message`."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong Protobuf, field number của một trường chủ yếu có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn bảng mã ký tự cho trường văn bản"
+            explanation: "Sai vì kiểu `string` trong Protobuf luôn dùng chuẩn mã hóa UTF-8, không phụ thuộc vào field number."
+          - id: B
+            answer: "Đặt giới hạn độ dài của giá trị chuỗi"
+            explanation: "Sai vì Protobuf không dùng field number để giới hạn độ dài chuỗi; kích thước chuỗi được mã hóa bằng tiền tố độ dài (varint) trên wire format."
+          - id: C
+            answer: "Ấn định vị trí trường khi hiển thị giao diện"
+            explanation: "Sai vì field number thuộc định dạng tuần tự hóa nhị phân trên mạng/đĩa, không liên quan thứ tự hiển thị UI."
+          - id: D
+            answer: "Nhận diện trường khi mã hóa dữ liệu nhị phân"
+            explanation: "Đúng vì wire format của Protobuf không truyền tên trường mà mã hóa mỗi trường bằng tag kết hợp từ `field number` và `wire type` để hai bên khớp đúng trường."
+        correctAnswerId: D
+      - index: 2
+        question: "Thay đổi nào thường tương thích với client cũ khi mở rộng message Protobuf?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng lại số tag cũ cho trường mang nghĩa mới"
+            explanation: "Sai vì tái sử dụng tag cũ khiến client/server cũ giải mã dữ liệu mới vào ngữ nghĩa cũ hoặc sai kiểu dữ liệu, gây hỏng dữ liệu âm thầm."
+          - id: B
+            answer: "Thêm trường tùy chọn với số tag chưa từng dùng"
+            explanation: "Đúng vì trong proto3 mọi trường mới thêm với field number mới đều tương thích tiến/lùi: client cũ bỏ qua tag lạ (unknown fields) khi đọc, còn server nhận giá trị mặc định nếu client cũ không gửi."
+          - id: C
+            answer: "Đổi số tag của một trường đang được dùng"
+            explanation: "Sai vì đổi field number tương đương xóa trường cũ và tạo trường mới đối với định dạng nhị phân, làm client cũ không đọc được dữ liệu của trường đó."
+          - id: D
+            answer: "Đổi kiểu của một trường từ int32 sang string"
+            explanation: "Sai vì `int32` (wire type Varint) và `string` (wire type Length-delimited) không tương thích kiểu wire, khiến giải mã thất bại hoặc sai lệch."
+        correctAnswerId: B
+      - index: 3
+        question: "Tại sao nên dùng reserved cho số tag của trường đã xóa trong .proto?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để tránh tái sử dụng nhầm số tag đã bỏ"
+            explanation: "Đúng vì `reserved` buộc trình biên dịch `protoc` báo lỗi nếu lập trình viên sau này vô tình gán lại field number (hoặc tên trường) đã xóa cho một trường mới, ngăn xung đột tương thích."
+          - id: B
+            answer: "Để server tự xóa dữ liệu lịch sử của trường"
+            explanation: "Sai vì `reserved` là quy tắc kiểm tra tĩnh ở `.proto` khi biên dịch, không tác động tới dữ liệu đã lưu trong cơ sở dữ liệu."
+          - id: C
+            answer: "Để giữ nguyên giá trị mặc định khi đọc"
+            explanation: "Sai vì trường đã xóa không còn tồn tại trong mã Java sinh ra nên không phải để giữ giá trị mặc định cho nó."
+          - id: D
+            answer: "Để bắt client cũ nâng cấp trước mọi lời gọi"
+            explanation: "Sai vì mục tiêu của `reserved` là giữ an toàn tiến hóa schema (tương thích ngược/tiến) chứ không ép client cũ phải nâng cấp tức thì."
+        correctAnswerId: A
+      - index: 4
+        question: "Ý nghĩa của oneof trong khai báo message Protobuf là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tối đa một trường trong nhóm được đặt tại một lúc"
+            explanation: "Đúng vì `oneof` biểu diễn kiểu hợp (union) giúp tiết kiệm bộ nhớ và làm rõ ràng nghiệp vụ: khi gán giá trị cho một trường trong nhóm `oneof`, các trường khác trong nhóm sẽ tự động bị xóa."
+          - id: B
+            answer: "Các trường trong nhóm tự động thành danh sách"
+            explanation: "Sai vì khai báo danh sách nhiều phần tử dùng từ khóa `repeated`, không phải `oneof`."
+          - id: C
+            answer: "Mỗi trường trong nhóm dùng một kết nối RPC"
+            explanation: "Sai vì `oneof` chỉ quy định cấu trúc dữ liệu bên trong `message`, hoàn toàn không tạo thêm kết nối RPC."
+          - id: D
+            answer: "Mọi trường trong nhóm luôn phải được đặt cùng lúc"
+            explanation: "Sai vì trái ngược với `oneof`: trong `oneof` các trường loại trừ lẫn nhau và thậm chí có thể không trường nào được đặt."
+        correctAnswerId: A
+      - index: 5
+        question: "Từ khóa repeated trong Protobuf cho phép điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo một trường có thể đổi kiểu"
+            explanation: "Sai vì mỗi trường `repeated` vẫn có một kiểu cố định; trường đa kiểu loại trừ nhau mới dùng `oneof` hoặc `google.protobuf.Any`."
+          - id: B
+            answer: "Khai báo một trường chứa nhiều phần tử"
+            explanation: "Đúng vì `repeated` biểu diễn một danh sách có thứ tự chứa từ 0 đến nhiều phần tử cùng kiểu (ánh xạ sang `List` trong Java sinh ra)."
+          - id: C
+            answer: "Khai báo một trường chỉ có một giá trị bắt buộc"
+            explanation: "Sai vì `repeated` cho phép số lượng phần tử tùy ý kể cả 0 phần tử (rỗng), không ép buộc đúng một giá trị."
+          - id: D
+            answer: "Khai báo một trường có giá trị cố định"
+            explanation: "Sai vì `repeated` mô tả tập hợp động các giá trị cùng kiểu chứ không khai báo hằng số bất biến."
+        correctAnswerId: B
+      - index: 6
+        question: "Tại sao khai báo optional hữu ích cho trường scalar trong proto3?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó bắt buộc phía gửi cấp giá trị ngay cả khi bằng không"
+            explanation: "Sai vì `optional` không ép buộc phía gửi phải truyền giá trị, mà cho phép theo dõi trạng thái có mặt hay không (`hasXxx()`)."
+          - id: B
+            answer: "Nó làm trường có thể nhận nhiều phần tử"
+            explanation: "Sai vì trường chứa nhiều phần tử phải dùng `repeated`, không phải `optional`."
+          - id: C
+            answer: "Nó cho phép tái dùng số tag khi đổi kiểu"
+            explanation: "Sai vì `optional` không cho phép phá vỡ quy tắc field number hoặc đổi kiểu wire không tương thích."
+          - id: D
+            answer: "Nó cho biết trường vắng hay mang giá trị mặc định"
+            explanation: "Đúng vì trong proto3 mặc định trường scalar không theo dõi field presence (`0`/`false`/`\"\"` đều trông như chưa đặt), còn gắn `optional` sinh ra `hasXxx()` giúp phân biệt rõ chưa truyền và truyền đúng giá trị mặc định."
+        correctAnswerId: D
+      - index: 7
+        question: "Đặt java_multiple_files = true ảnh hưởng thế nào khi sinh mã Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi message được gộp vào một lớp Java duy nhất"
+            explanation: "Sai vì hành vi gộp tất cả các message vào bên trong một lớp bao ngoài (outer class) xảy ra khi `java_multiple_files = false` (giá trị mặc định)."
+          - id: B
+            answer: "Các kiểu cấp cao được sinh thành tệp Java riêng"
+            explanation: "Đúng vì tùy chọn `option java_multiple_files = true;` tách mỗi top-level `message`, `enum` và `service` trong file `.proto` thành các file `.java` riêng biệt, giúp code import gọn hơn."
+          - id: C
+            answer: "Mỗi trường của message sinh ra một tệp Java"
+            explanation: "Sai vì các trường vẫn nằm làm thuộc tính/builder bên trong lớp của `message` chứa chúng chứ không tách mỗi trường thành một file riêng."
+          - id: D
+            answer: "Chỉ phần client stub được sinh ra bằng Java"
+            explanation: "Sai vì `java_multiple_files` chỉ điều chỉnh cách tổ chức file cho các lớp sinh từ `.proto`, vẫn sinh đầy đủ cả message, enum và service base/stub."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi dùng protoc và plugin grpc-java, phân công nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "protoc sinh message Java, plugin sinh stub RPC"
+            explanation: "Đúng vì trình biên dịch lõi `protoc` (`--java_out`) sinh các lớp dữ liệu Protobuf (`message`, `enum`), còn plugin `protoc-gen-grpc-java` (`--grpc-java_out`) sinh các lớp `ServiceGrpc` gồm stub client và lớp base `ImplBase` cho server."
+          - id: B
+            answer: "protoc chỉ kiểm tra schema, plugin sinh cả hai"
+            explanation: "Sai vì `protoc` trực tiếp sinh toàn bộ mã Java cho các kiểu dữ liệu `message`/`enum` chứ không chỉ kiểm tra schema."
+          - id: C
+            answer: "protoc sinh cả stub lẫn message, plugin chỉ xác thực"
+            explanation: "Sai vì `protoc` lõi không tích hợp sẵn bộ sinh code gRPC cho Java; nhiệm vụ sinh stub RPC thuộc về plugin `grpc-java`."
+          - id: D
+            answer: "protoc sinh stub RPC, plugin sinh message Java"
+            explanation: "Sai vì vai trò thực tế ngược lại hoàn toàn: `protoc` xử lý phần Protobuf message, còn plugin `grpc-java` mở rộng để sinh mã dịch vụ RPC."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Mô hình RPC (Unary, Streaming), Stub và ManagedChannel"
+    questions:
+      - index: 0
+        question: "Đặc trưng của RPC kiểu unary trong gRPC là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một request nhận đúng một response"
+            explanation: "Đúng vì Unary RPC mô phỏng lời gọi hàm từ xa truyền thống: client gửi đúng một message request và server trả về một message response (hoặc status lỗi)."
+          - id: B
+            answer: "Một luồng request nhận một response"
+            explanation: "Sai vì gửi một luồng nhiều request để nhận về một response là mô hình Client-streaming RPC."
+          - id: C
+            answer: "Hai phía cùng gửi luồng thông điệp"
+            explanation: "Sai vì cả hai phía cùng gửi luồng thông điệp là mô hình Bidirectional-streaming RPC."
+          - id: D
+            answer: "Một request nhận một luồng các response"
+            explanation: "Sai vì gửi một request và nhận về nhiều response theo luồng là mô hình Server-streaming RPC."
+        correctAnswerId: A
+      - index: 1
+        question: "Với server-streaming RPC, hình thức trao đổi nào là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một request và đúng một response đơn lẻ"
+            explanation: "Sai vì một request nhận một response đơn lẻ là kiểu Unary RPC."
+          - id: B
+            answer: "Nhiều request theo luồng và một response"
+            explanation: "Sai vì client gửi luồng nhiều request và nhận một response là kiểu Client-streaming RPC."
+          - id: C
+            answer: "Một request và nhiều response theo luồng"
+            explanation: "Đúng vì trong Server-streaming RPC (khai báo `returns (stream Response)`), client gửi một request duy nhất và đọc chuỗi nhiều thông điệp response server đẩy về đến khi đóng luồng."
+          - id: D
+            answer: "Hai luồng request và response độc lập"
+            explanation: "Sai vì hai luồng request và response mở song song là đặc trưng của Bidirectional-streaming RPC."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong client-streaming RPC, luồng trao đổi nào là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai phía cùng gửi nhiều message độc lập"
+            explanation: "Sai vì trao đổi luồng hai chiều độc lập là kiểu Bidirectional-streaming RPC."
+          - id: B
+            answer: "Client gửi nhiều message rồi nhận một response"
+            explanation: "Đúng vì trong Client-streaming RPC (khai báo `(stream Request) returns (Response)`), client đẩy một chuỗi thông điệp lên rồi gọi `onCompleted()`, và server trả về một response tổng hợp."
+          - id: C
+            answer: "Client gửi một message và nhận một response"
+            explanation: "Sai vì gửi một nhận một là kiểu Unary RPC, không phải streaming."
+          - id: D
+            answer: "Server gửi nhiều response cho một request duy nhất"
+            explanation: "Sai vì server gửi nhiều response cho một request là kiểu Server-streaming RPC."
+        correctAnswerId: B
+      - index: 3
+        question: "Đặc trưng của bidirectional-streaming RPC là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi phía chỉ được gửi một thông điệp"
+            explanation: "Sai vì giới hạn mỗi phía một thông điệp là đặc điểm của Unary RPC, còn bidirectional streaming hỗ trợ chuỗi nhiều thông điệp ở cả hai chiều."
+          - id: B
+            answer: "Client phải đóng luồng sau từng response"
+            explanation: "Sai vì trong cùng một RPC streaming hai chiều, cả luồng gửi và luồng nhận vẫn mở liên tục cho đến khi từng phía chủ động báo kết thúc (`onCompleted`)."
+          - id: C
+            answer: "Hai phía có thể gửi thông điệp độc lập"
+            explanation: "Đúng vì trên HTTP/2 stream hai chiều, luồng đọc và ghi hoạt động độc lập nhau nên client và server có thể gửi message theo bất kỳ nhịp độ hoặc thứ tự đan xen nào."
+          - id: D
+            answer: "Server đợi client kết thúc mới được gửi"
+            explanation: "Sai vì server có thể phản hồi ngay khi nhận từng thông điệp đầu tiên hoặc chủ động đẩy thông điệp trước khi client đóng luồng ghi."
+        correctAnswerId: C
+      - index: 4
+        question: "gRPC bảo đảm thứ tự thông điệp trong streaming theo phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo timestamp được ghi trong payload"
+            explanation: "Sai vì gRPC không đọc hay sắp xếp lại thông điệp dựa theo trường timestamp do ứng dụng đặt trong payload Protobuf."
+          - id: B
+            answer: "Giữa mọi RPC chạy trên cùng một channel"
+            explanation: "Sai vì trên một channel HTTP/2, nhiều RPC chạy song song trên các stream ID khác nhau nên thứ tự hoàn tất giữa các RPC riêng biệt không được bảo đảm."
+          - id: C
+            answer: "Trong từng luồng của một RPC cụ thể"
+            explanation: "Đúng vì mỗi RPC tương ứng với một HTTP/2 stream truyền các DATA frame theo đúng thứ tự FIFO, nên gRPC bảo đảm giữ nguyên thứ tự thông điệp trong nội bộ luồng của từng RPC."
+          - id: D
+            answer: "Theo thứ tự mở kết nối TCP của client"
+            explanation: "Sai vì nhiều RPC dùng chung một hoặc nhiều kết nối TCP dài hạn với multiplexing, không sắp thứ tự theo lúc mở kết nối."
+        correctAnswerId: C
+      - index: 5
+        question: "Với unary RPC trong gRPC Java, blocking stub thường hoạt động thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi request rồi mở một server socket mới"
+            explanation: "Sai vì client stub sử dụng kết nối ra ngoài của `ManagedChannel`, không mở `ServerSocket` lắng nghe."
+          - id: B
+            answer: "Gửi request rồi đăng ký callback cho response sau đó"
+            explanation: "Sai vì mô hình đăng ký callback (`StreamObserver`) là cách làm của async stub (`newStub`), không phải `newBlockingStub`."
+          - id: C
+            answer: "Gửi request và trả ngay một StreamObserver"
+            explanation: "Sai vì trả về `StreamObserver` dùng để đẩy dữ liệu đầu vào cho client-streaming hoặc bidi-streaming trên async stub."
+          - id: D
+            answer: "Gửi request rồi chờ response trước khi trả về"
+            explanation: "Đúng vì `BlockingStub` chặn thread hiện tại sau khi gửi request cho đến khi nhận được phản hồi thành công hoặc ném `StatusRuntimeException` khi lỗi/hết deadline."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong gRPC Java, async stub thường dùng thành phần nào xử lý luồng message?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Iterator để kéo lần lượt mọi response"
+            explanation: "Sai vì trả về `Iterator<Response>` cho server-streaming là API đồng bộ của `BlockingStub`, không phải async stub."
+          - id: B
+            answer: "Runnable để nhận từng message qua callback"
+            explanation: "Sai vì `Runnable` chỉ biểu diễn tác vụ không tham số trong Java chứ không cung cấp các callback `onNext`/`onError`/`onCompleted` cho luồng gRPC."
+          - id: C
+            answer: "StreamObserver để xử lý các sự kiện luồng"
+            explanation: "Đúng vì async stub (`newStub`) dùng `io.grpc.stub.StreamObserver<T>` với ba phương thức `onNext`, `onError` và `onCompleted` để gửi và nhận sự kiện luồng bất đồng bộ."
+          - id: D
+            answer: "Future được dùng cho tất cả các RPC có streaming"
+            explanation: "Sai vì `FutureStub` (`ListenableFuture`) chỉ hỗ trợ các cuộc gọi Unary RPC trả về một kết quả duy nhất, không dùng cho các phương thức streaming."
+        correctAnswerId: C
+      - index: 7
+        question: "Cách sử dụng ManagedChannel hợp lý trong ứng dụng Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tái dùng channel cho nhiều RPC rồi đóng khi dừng"
+            explanation: "Đúng vì `ManagedChannel` là đối tượng đắt đỏ (quản lý name resolution, load balancing, kết nối HTTP/2 và thread pool) và an toàn đa luồng, nên cần khởi tạo dùng chung lâu dài rồi gọi `shutdown()` khi ứng dụng dừng."
+          - id: B
+            answer: "Đóng channel ngay sau khi mở kết nối"
+            explanation: "Sai vì đóng channel ngay sẽ khiến mọi lời gọi RPC kế tiếp thất bại do channel đã chuyển sang trạng thái terminated."
+          - id: C
+            answer: "Đặt channel trong payload của mỗi request"
+            explanation: "Sai vì `ManagedChannel` là đối tượng quản lý kết nối mạng phía client chứ không phải dữ liệu có thể tuần tự hóa vào payload Protobuf."
+          - id: D
+            answer: "Tạo mới channel trước mỗi message của cùng một stream"
+            explanation: "Sai vì một stream gắn liền với một RPC trên channel cụ thể, và việc tạo mới channel liên tục gây rò rỉ tài nguyên cũng như lãng phí bắt tay TCP/TLS."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "HTTP/2, Flow Control, Deadline, Xử lý lỗi, Metadata và Interceptor"
+    questions:
+      - index: 0
+        question: "HTTP/2 giúp gRPC chạy nhiều RPC đồng thời trên một kết nối nhờ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển mọi RPC về xử lý tuần tự trên mạng"
+            explanation: "Sai vì xử lý tuần tự từng yêu cầu một trên kết nối (giống HTTP/1.1 không pipeline) làm nghẽn head-of-line blocking ở tầng ứng dụng, trái ngược với HTTP/2."
+          - id: B
+            answer: "Buộc từng RPC chiếm riêng một kết nối TCP"
+            explanation: "Sai vì ép mỗi RPC dùng một kết nối TCP riêng là hạn chế của mô hình cũ gây tốn socket và bắt tay TLS lặp lại."
+          - id: C
+            answer: "Gộp tất cả message thành một stream chung"
+            explanation: "Sai vì nếu gộp chung một stream duy nhất thì các RPC sẽ bị trộn lẫn và không thể tách biệt trạng thái hay hủy từng RPC độc lập."
+          - id: D
+            answer: "Ghép nhiều stream độc lập trên một kết nối"
+            explanation: "Đúng vì HTTP/2 multiplexing chia nhỏ dữ liệu thành các frame gắn `Stream ID` riêng biệt, cho phép nhiều RPC gửi/nhận đan xen đồng thời trên cùng một kết nối TCP."
+        correctAnswerId: D
+      - index: 1
+        question: "HTTP/2 flow control tác động trực tiếp đến điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự định tuyến request tới các backend"
+            explanation: "Sai vì định tuyến tới các backend thuộc trách nhiệm của LoadBalancer và NameResolver, không phải cơ chế flow control của HTTP/2."
+          - id: B
+            answer: "Số lần retry do client được thực hiện"
+            explanation: "Sai vì số lần thử lại do cấu hình chính sách retry (ServiceConfig) quy định, không bị điều khiển trực tiếp bởi cửa sổ flow control."
+          - id: C
+            answer: "Lượng dữ liệu gửi theo cửa sổ phía nhận"
+            explanation: "Đúng vì flow control dùng khung `WINDOW_UPDATE` cho phép bên nhận thông báo số byte còn khả năng đệm, buộc bên gửi tạm dừng truyền thêm DATA frame khi hết cửa sổ để tránh tràn bộ nhớ (backpressure)."
+          - id: D
+            answer: "Danh sách chứng chỉ TLS được tin cậy"
+            explanation: "Sai vì danh sách chứng chỉ tin cậy thuộc cấu hình `TrustManager`/TLS credentials, hoàn toàn tách biệt với kiểm soát luồng HTTP/2."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong gRPC Java streaming, onReady hữu ích nhất để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi trạng thái lỗi thành phản hồi thành công"
+            explanation: "Sai vì `onReady` là callback báo trạng thái bộ đệm truyền tải chứ không dùng để chỉnh sửa mã lỗi RPC."
+          - id: B
+            answer: "Chuyển kênh plaintext sang kết nối TLS"
+            explanation: "Sai vì chế độ bảo mật TLS được cố định khi khởi tạo `ManagedChannel`/`Server` qua credentials, không chuyển đổi qua `onReady`."
+          - id: C
+            answer: "Xác định thời điểm deadline được gia hạn"
+            explanation: "Sai vì deadline của một RPC là cố định từ khi khởi tạo lời gọi và không thể gia hạn thông qua `onReady`."
+          - id: D
+            answer: "Điều tiết gửi khi luồng sẵn sàng ghi dữ liệu"
+            explanation: "Đúng vì kết hợp kiểm tra `isReady()` và lắng nghe `setOnReadyHandler(...)` trên `CallStreamObserver` giúp bên gửi chỉ đẩy thêm message khi đường truyền không bị nghẽn (backpressure), tránh tràn bộ đệm RAM."
+        correctAnswerId: D
+      - index: 3
+        question: "Deadline của một RPC trong gRPC dùng để giới hạn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời hạn hiệu lực của chứng chỉ TLS"
+            explanation: "Sai vì thời hạn chứng chỉ X.509 do CA quy định và kiểm tra lúc bắt tay TLS, không phải deadline của từng lời gọi RPC."
+          - id: B
+            answer: "Khoảng thời gian cho phép RPC hoàn tất"
+            explanation: "Đúng vì deadline (gửi qua header `grpc-timeout`) xác định mốc thời gian tuyệt đối mà RPC phải hoàn tất cả từ phía client lẫn server trước khi bị hủy với mã `DEADLINE_EXCEEDED`."
+          - id: C
+            answer: "Khoảng cách giữa hai lần health check"
+            explanation: "Sai vì chu kỳ kiểm tra sức khỏe backend thuộc cấu hình health check hoặc keepalive, không phải deadline của RPC."
+          - id: D
+            answer: "Tuổi thọ của channel dùng gọi dịch vụ"
+            explanation: "Sai vì `ManagedChannel` tồn tại lâu dài qua nhiều RPC (hoặc chịu chi phối bởi idle/max-connection-age ở mức kết nối), còn deadline áp dụng cho một cuộc gọi RPC cụ thể."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi dịch vụ A gọi tiếp B trong cùng một yêu cầu, nên xử lý deadline ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt deadline mới dài hơn cho mọi lần gọi"
+            explanation: "Sai vì đặt deadline dài hơn ở B khiến B vẫn tiếp tục tiêu tốn CPU/DB trong khi lời gọi gốc tới A đã hết hạn từ lâu."
+          - id: B
+            answer: "Tạo timeout riêng không liên quan lời gọi gốc"
+            explanation: "Sai vì bỏ qua ngữ cảnh deadline ban đầu dễ làm các dịch vụ phía sau tiếp tục chạy thừa công việc khi client đầu nguồn đã bỏ cuộc."
+          - id: C
+            answer: "Chuyển phần thời gian còn lại xuống lời gọi B"
+            explanation: "Đúng vì gRPC `Context` tự động lan truyền deadline hiện tại (khi stub chạy trong ngữ cảnh của server call đến) để lời gọi tới B chỉ dùng phần ngân sách thời gian còn lại (hoặc ngắn hơn nếu cần), tránh lãng phí tài nguyên dây chuyền."
+          - id: D
+            answer: "Bỏ giới hạn deadline ở các lời gọi tiếp"
+            explanation: "Sai vì không đặt deadline cho lời gọi xuống B có thể làm thread của A bị treo vô thời hạn nếu B gặp sự cố."
+        correctAnswerId: C
+      - index: 5
+        question: "Tình huống nào phản ánh chính xác lỗi DEADLINE_EXCEEDED?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Backend tạm thời không thể nhận kết nối"
+            explanation: "Sai vì không kết nối được tới dịch vụ hoặc mất kết nối mạng thường tương ứng với mã `UNAVAILABLE`."
+          - id: B
+            answer: "Request thiếu một điều kiện nghiệp vụ"
+            explanation: "Sai vì thiếu tham số hoặc dữ liệu đầu vào không hợp lệ tương ứng với `INVALID_ARGUMENT` hoặc `FAILED_PRECONDITION`, không phải `DEADLINE_EXCEEDED`."
+          - id: C
+            answer: "Client chủ động hủy RPC trước khi hoàn tất"
+            explanation: "Sai vì khi client chủ động hủy cuộc gọi trước khi hết hạn thì mã lỗi gRPC chuẩn tương ứng là `CANCELLED`."
+          - id: D
+            answer: "RPC chưa hoàn tất khi thời hạn đã hết"
+            explanation: "Đúng vì `DEADLINE_EXCEEDED` báo hiệu quá trình thực thi và trả phản hồi không hoàn tất trước mốc deadline đã đặt cho RPC."
+        correctAnswerId: D
+      - index: 6
+        question: "Tình huống nào thường phù hợp nhất với status UNAVAILABLE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xử lý chậm và vượt qua thời gian deadline"
+            explanation: "Sai vì vượt quá thời hạn RPC tương ứng với mã trạng thái `DEADLINE_EXCEEDED`."
+          - id: B
+            answer: "Request thiếu trường bắt buộc theo nghiệp vụ"
+            explanation: "Sai vì lỗi thiếu trường hoặc sai tham số đầu vào nên trả về `INVALID_ARGUMENT`, không nên retry như `UNAVAILABLE`."
+          - id: C
+            answer: "Người dùng yêu cầu hủy lời gọi đang chạy"
+            explanation: "Sai vì phía gọi hủy tác vụ đang chạy tương ứng với status `CANCELLED`."
+          - id: D
+            answer: "Không kết nối được đến dịch vụ tạm thời"
+            explanation: "Đúng vì `UNAVAILABLE` biểu thị dịch vụ đích hiện không thể truy cập hoặc đang khởi động lại/quá tải tạm thời và thường là ứng viên phù hợp để retry có backoff."
+        correctAnswerId: D
+      - index: 7
+        question: "Trong giao thức gRPC trên HTTP/2, grpc-status thường nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong metadata của request từ client"
+            explanation: "Sai vì mã trạng thái kết quả do server (hoặc tầng truyền tải khi lỗi) trả về ở cuối phản hồi, không nằm trong request từ client."
+          - id: B
+            answer: "Trong SETTINGS frame mở đầu kết nối"
+            explanation: "Sai vì `SETTINGS` frame dùng để thương lượng tham số kết nối HTTP/2 (như kích thước cửa sổ, số stream tối đa), không mang kết quả từng RPC."
+          - id: C
+            answer: "Trong trailing headers ở cuối phản hồi"
+            explanation: "Đúng vì đặc tả gRPC over HTTP/2 đặt `grpc-status` (và `grpc-message` nếu lỗi) trong HTTP/2 Trailers (`HEADERS` frame cuối với cờ `END_STREAM`) sau khi server truyền xong các `DATA` frame (hoặc ở Trailers-Only nếu lỗi sớm)."
+          - id: D
+            answer: "Trong DATA frame đầu tiên của request từ client"
+            explanation: "Sai vì `DATA` frame chứa thông điệp Protobuf đóng khung 5-byte length-prefix, không chứa header `grpc-status`."
+        correctAnswerId: C
+      - index: 8
+        question: "Nên truyền token xác thực giữa client và server gRPC bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa token vào trường grpc-status cuối lời gọi"
+            explanation: "Sai vì `grpc-status` là header giao thức chỉ mang mã số trạng thái kết quả do server trả về sau khi RPC kết thúc."
+          - id: B
+            answer: "Gửi token qua phần SETTINGS của HTTP/2"
+            explanation: "Sai vì `SETTINGS` frame thuộc tầng vận chuyển HTTP/2 để cấu hình kết nối, không chứa metadata xác thực ứng dụng cho từng RPC."
+          - id: C
+            answer: "Ghi token vào tùy chọn keepalive của channel"
+            explanation: "Sai vì cấu hình keepalive chỉ điều chỉnh các khung `PING` kiểm tra kết nối sống, không truyền thông tin xác thực."
+          - id: D
+            answer: "Gửi token trong metadata đầu của RPC"
+            explanation: "Đúng vì gRPC `Metadata` (ánh xạ thành HTTP/2 initial headers, ví dụ khóa `authorization: Bearer <token>` hoặc `CallCredentials`) là kênh chuẩn để truyền thông tin xác thực và tracing trên từng lời gọi."
+        correctAnswerId: D
+      - index: 9
+        question: "Khi handler Java muốn trả lỗi gRPC chuẩn, thao tác nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi message rồi ghi lỗi vào GOAWAY"
+            explanation: "Sai vì `GOAWAY` là frame HTTP/2 dùng để đóng kết nối ở tầng transport chứ không phải cách báo lỗi nghiệp vụ của một RPC."
+          - id: B
+            answer: "Gọi onError với Status thích hợp"
+            explanation: "Đúng vì trong handler gRPC Java, gọi `responseObserver.onError(Status.INVALID_ARGUMENT.withDescription(\"...\").asRuntimeException())` (kèm optional trailing `Metadata`) sẽ kết thúc stream bằng `grpc-status` chuẩn."
+          - id: C
+            answer: "Đánh dấu lỗi trong payload và trả OK"
+            explanation: "Sai vì gói lỗi trong payload rồi vẫn trả status `OK` làm gRPC client metrics, interceptor và chính sách retry hiểu nhầm là RPC đã thành công."
+          - id: D
+            answer: "Trả về null và tự ngắt kết nối TCP"
+            explanation: "Sai vì gRPC service method có kiểu trả về `void` qua `StreamObserver` và ngắt TCP thô sẽ biến mọi lỗi nghiệp vụ thành lỗi mạng `UNAVAILABLE` khó chẩn đoán."
+        correctAnswerId: B
+      - index: 10
+        question: "Vai trò điển hình của interceptor trong gRPC là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xử lý nghiệp vụ bên trong service handler"
+            explanation: "Sai vì logic nghiệp vụ đặc thù của từng phương thức nên nằm trong lớp cài đặt service (`ImplBase`), không đặt lẫn vào interceptor dùng chung."
+          - id: B
+            answer: "Áp dụng logging, tracing hoặc xác thực"
+            explanation: "Đúng vì `ClientInterceptor` và `ServerInterceptor` chặn vào vòng đời cuộc gọi để xử lý các tác vụ cắt ngang (cross-cutting concerns) như đọc/gắn metadata xác thực, propagate trace ID, đo latency và ghi log."
+          - id: C
+            answer: "Phát sinh mã Java từ khai báo message và service"
+            explanation: "Sai vì việc sinh mã Java từ `.proto` diễn ra tại bước biên dịch nhờ `protoc` và plugin `grpc-java`, không phải chức năng của interceptor runtime."
+          - id: D
+            answer: "Phân giải địa chỉ backend của channel"
+            explanation: "Sai vì phân giải tên đích thành danh sách IP/port của backend là nhiệm vụ của `NameResolver`, không phải của interceptor."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Retry, Idempotency và Cân bằng tải phía Client"
+    questions:
+      - index: 0
+        question: "Khi retry RPC tạo giao dịch, biện pháp nào giúp tránh nhân đôi tác dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng idempotency key để loại thao tác lặp"
+            explanation: "Đúng vì gắn một khóa duy nhất ổn định (trong request hoặc metadata) cho giao dịch giúp server nhận ra các lần retry do mất kết nối/timeout và trả lại kết quả cũ thay vì tạo giao dịch mới."
+          - id: B
+            answer: "Tạo một channel mới trước mỗi lần thực hiện retry"
+            explanation: "Sai vì tạo mới channel chỉ mở kết nối TCP khác chứ không ngăn server thực thi lại cùng một RPC ghi giao dịch."
+          - id: C
+            answer: "Tăng kích thước gói tin của mỗi lần thử"
+            explanation: "Sai vì thay đổi kích thước gói tin không liên quan tới cơ chế chống xử lý trùng lặp ở phía server."
+          - id: D
+            answer: "Đổi mọi lỗi ứng dụng thành UNAVAILABLE"
+            explanation: "Sai vì biến lỗi ứng dụng (như lỗi validate) thành `UNAVAILABLE` thậm chí khiến client retry sai các thao tác không nên thử lại."
+        correctAnswerId: A
+      - index: 1
+        question: "Lợi ích chính của exponential backoff kèm jitter khi retry là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giãn các lần thử và giảm retry đồng loạt"
+            explanation: "Đúng vì exponential backoff tăng dần khoảng nghỉ giữa các lần thử lại để server phục hồi, còn jitter thêm độ lệch ngẫu nhiên nhằm tránh hàng loạt client retry đồng thời (thundering herd)."
+          - id: B
+            answer: "Giữ mọi khoảng đợi bằng nhau cho các lần"
+            explanation: "Sai vì giữ thời gian chờ bằng nhau là constant/fixed backoff chứ không phải exponential backoff."
+          - id: C
+            answer: "Gửi lại ngay lập tức sau mọi lần lỗi"
+            explanation: "Sai vì gửi lại ngay không trì hoãn dễ tạo bão retry làm quá tải thêm backend đang gặp sự cố."
+          - id: D
+            answer: "Gửi nhiều RPC bản sao cùng một thời điểm"
+            explanation: "Sai vì gửi nhiều bản sao song song cùng lúc thuộc kỹ thuật hedging, không phải cơ chế giãn nhịp của exponential backoff kèm jitter."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao deadline cần được xét trong chính sách retry của gRPC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry có thể tắt multiplexing của HTTP/2"
+            explanation: "Sai vì cơ chế retry vẫn tận dụng multiplexing các stream trên HTTP/2 bình thường, không vô hiệu hóa tính năng này."
+          - id: B
+            answer: "Retry có thể đổi số tag của Protobuf"
+            explanation: "Sai vì số tag Protobuf là cố định trong định nghĩa `.proto` và dữ liệu đã mã hóa, retry không làm đổi tag."
+          - id: C
+            answer: "Mỗi lần thử làm TLS phải cấp chứng chỉ mới"
+            explanation: "Sai vì chứng chỉ TLS của server không bị cấp phát lại sau mỗi lần RPC retry."
+          - id: D
+            answer: "Mỗi lần thử tiêu hao thời gian deadline còn lại"
+            explanation: "Đúng vì toàn bộ chuỗi thử ban đầu, thời gian chờ backoff và các lần retry đều dùng chung ngân sách deadline tổng của RPC; nếu không tính đến deadline, các lần retry muộn sẽ chắc chắn thất bại hoặc không còn thời gian thực hiện."
+        correctAnswerId: D
+      - index: 3
+        question: "Chính sách round_robin trong client-side load balancing có mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhân bản mọi RPC tới tất cả backend cùng lúc"
+            explanation: "Sai vì `round_robin` chọn tuần tự một backend cho mỗi RPC chứ không broadcast một RPC đến tất cả các backend."
+          - id: B
+            answer: "Chọn backend dựa trên số tag của message"
+            explanation: "Sai vì `round_robin` xoay vòng qua danh sách subchannel sẵn sàng, không phân tích số tag bên trong payload Protobuf."
+          - id: C
+            answer: "Chuyển toàn bộ RPC về backend đầu tiên trong danh sách"
+            explanation: "Sai vì dồn hết lưu lượng vào một kết nối đầu tiên là nhược điểm của `pick_first` mặc định trên HTTP/2 dài hạn, ngược với mục tiêu phân tải của `round_robin`."
+          - id: D
+            answer: "Phân phối RPC trên các backend đã được phân giải"
+            explanation: "Đúng vì khi dùng kết hợp với HTTP/2 kết nối bền vững, chính sách `round_robin` phân bố lần lượt từng lời gọi RPC qua các subchannel của các địa chỉ backend do `NameResolver` trả về."
+        correctAnswerId: D
+      - index: 4
+        question: "Name resolver trong hệ thống gRPC cung cấp thông tin nào cho channel?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các lớp Java được sinh từ file proto"
+            explanation: "Sai vì mã Java được sinh tại lúc biên dịch bởi `protoc`, không do `NameResolver` cung cấp lúc chạy."
+          - id: B
+            answer: "Các địa chỉ backend tương ứng tên đích"
+            explanation: "Đúng vì `NameResolver` phân giải target URI (như `dns:///...` hoặc service discovery) thành danh sách `EquivalentAddressGroup` và cấu hình `ServiceConfig` để `LoadBalancer` thiết lập kết nối."
+          - id: C
+            answer: "Danh sách trường message của mỗi RPC"
+            explanation: "Sai vì cấu trúc trường của message nằm trong schema `.proto`, không phải dữ liệu địa chỉ mạng do `NameResolver` trả về."
+          - id: D
+            answer: "Chứng chỉ của từng người dùng ứng dụng"
+            explanation: "Sai vì chứng chỉ xác thực người dùng thuộc lớp bảo mật credentials, không phải thông tin định vị endpoint của `NameResolver`."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi dùng health checking cùng cân bằng tải, mục tiêu nào là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tránh gửi RPC tới backend không phục vụ"
+            explanation: "Đúng vì giao thức gRPC Health Checking (`grpc.health.v1.Health`) cho phép load balancer theo dõi trạng thái `SERVING`/`NOT_SERVING` và loại bỏ các backend chưa sẵn sàng hoặc đang shutdown khỏi vòng chọn tải."
+          - id: B
+            answer: "Gửi lại RPC vừa thất bại cho backend"
+            explanation: "Sai vì gửi lại RPC lỗi là nhiệm vụ của chính sách retry, còn health checking nhằm ngăn định tuyến ngay từ đầu tới node không khỏe."
+          - id: C
+            answer: "Khởi động lại backend sau mỗi lần lỗi"
+            explanation: "Sai vì health check phía client load balancer chỉ kiểm tra khả năng phục vụ để điều hướng lưu lượng chứ không có quyền khởi động lại tiến trình server."
+          - id: D
+            answer: "Tăng tải đến backend có độ trễ thấp"
+            explanation: "Sai vì tối ưu theo độ trễ hoặc tải thực tế thuộc các thuật toán cân bằng tải như weighted/least-request, không phải mục tiêu cơ bản của health checking nhị phân."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Bảo mật TLS/mTLS và Kiểm thử tích hợp gRPC Java"
+    questions:
+      - index: 0
+        question: "Sử dụng TLS cho kết nối gRPC giải quyết nhu cầu chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra điều kiện nghiệp vụ trong payload"
+            explanation: "Sai vì kiểm tra quy tắc nghiệp vụ diễn ra ở tầng ứng dụng trong handler sau khi giải mã Protobuf, không phải chức năng của TLS."
+          - id: B
+            answer: "Mã hóa đường truyền và xác thực server"
+            explanation: "Đúng vì TLS mã hóa toàn bộ dữ liệu HTTP/2 truyền qua mạng chống nghe lén/sửa đổi và dùng chứng chỉ X.509 để client xác minh đúng danh tính server."
+          - id: C
+            answer: "Tự động retry khi kết nối bị gián đoạn"
+            explanation: "Sai vì cơ chế tự động thử lại do cấu hình retry của gRPC thực hiện khi gặp mã lỗi cho phép, không do TLS đảm nhận."
+          - id: D
+            answer: "Đảm bảo mọi thao tác RPC đều có tính idempotent"
+            explanation: "Sai vì tính idempotent phụ thuộc vào thiết kế nghiệp vụ và idempotency key ở tầng ứng dụng chứ không tự có nhờ mã hóa TLS."
+        correctAnswerId: B
+      - index: 1
+        question: "Điểm khác biệt chính của mutual TLS (mTLS) là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ client xác thực chứng chỉ phía server khi bắt tay"
+            explanation: "Sai vì xác thực một chiều (chỉ client kiểm tra chứng chỉ server) là TLS thông thường, không phải mutual TLS."
+          - id: B
+            answer: "Payload Protobuf được nén ở cả hai phía"
+            explanation: "Sai vì nén payload do cấu hình compression của gRPC (như gzip) thực hiện, không phải điểm phân biệt mTLS."
+          - id: C
+            answer: "Cả client và server xác thực bằng chứng chỉ"
+            explanation: "Đúng vì trong mTLS handshake, ngoài việc client xác minh chứng chỉ của server, server cũng yêu cầu client xuất trình chứng chỉ X.509 hợp lệ được CA tin cậy ký để xác thực hai chiều."
+          - id: D
+            answer: "Server chỉ dựa vào API key trong metadata"
+            explanation: "Sai vì xác thực bằng API key diễn ra qua gRPC `Metadata` ở tầng ứng dụng chứ không phải cơ chế chứng chỉ hai chiều của mTLS."
+        correctAnswerId: C
+      - index: 2
+        question: "Đối chiếu hostname của server khi xác minh TLS chủ yếu dựa vào mục nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Subject Alternative Name chứa DNS đích"
+            explanation: "Đúng vì chuẩn X.509 hiện đại và các thư viện TLS (như JDK/Netty trong gRPC Java) đối chiếu tên miền hoặc IP đích mà client kết nối với phần mở rộng Subject Alternative Name (`SAN`)."
+          - id: B
+            answer: "Extended Key Usage quy định mục đích dùng khóa"
+            explanation: "Sai vì Extended Key Usage (`EKU`) chỉ xác định chứng chỉ dùng cho serverAuth hay clientAuth, không chứa tên miền hostname của server."
+          - id: C
+            answer: "Serial Number của chứng chỉ server"
+            explanation: "Sai vì Serial Number chỉ là mã số duy nhất của chứng chỉ do CA cấp (thường dùng khi thu hồi CRL/OCSP), không dùng để đối chiếu hostname."
+          - id: D
+            answer: "Common Name của tổ chức phát hành"
+            explanation: "Sai vì thông tin của tổ chức phát hành (Issuer) định danh CA ký chứng chỉ chứ không xác định hostname của server đích."
+        correctAnswerId: A
+      - index: 3
+        question: "Cách bật kết nối TLS đúng phía gRPC Java client là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ bật nén Protobuf trên kết nối TCP"
+            explanation: "Sai vì nén dữ liệu không mã hóa đường truyền hay xác thực chứng chỉ như TLS."
+          - id: B
+            answer: "Dùng ServerCredentials gắn trực tiếp vào stub"
+            explanation: "Sai vì `ServerCredentials` dành cho phía `Grpc.newServerBuilderForPort(...)`, không gắn vào client stub."
+          - id: C
+            answer: "Tạo channel với TLS ChannelCredentials"
+            explanation: "Đúng vì khi khởi tạo `ManagedChannel` qua `Grpc.newChannelBuilder(target, TlsChannelCredentials.create(...))` (hoặc `useTransportSecurity()` trên `ManagedChannelBuilder`), client sẽ thiết lập kết nối TLS xác thực an toàn."
+          - id: D
+            answer: "Tạo channel plaintext kèm metadata OK"
+            explanation: "Sai vì `.usePlaintext()` tắt hoàn toàn mã hóa TLS bất kể metadata truyền kèm nội dung gì."
+        correctAnswerId: C
+      - index: 4
+        question: "Muốn kiểm thử client và handler gRPC Java mà không mở cổng TCP, cách nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giả lập stub phía client và bỏ qua handler server"
+            explanation: "Sai vì chỉ mock stub phía client không kiểm thử được code cài đặt handler server, interceptor hay hành vi truyền thông điệp thực tế của gRPC."
+          - id: B
+            answer: "Xác nhận các lớp Java vừa sinh ra từ tệp proto"
+            explanation: "Sai vì chỉ kiểm tra lớp Java sinh ra không thực thi lời gọi RPC qua pipeline của gRPC."
+          - id: C
+            answer: "Dùng in-process server và channel để gọi"
+            explanation: "Đúng vì `InProcessServerBuilder` và `InProcessChannelBuilder` chạy toàn bộ luồng serialize, interceptor, deadline, status lỗi và handler gRPC Java ngay trong bộ nhớ tiến trình test mà không cần mở socket mạng thật."
+          - id: D
+            answer: "Kiểm tra quá trình serialize và deserialize message"
+            explanation: "Sai vì chỉ test serialize/deserialize đối tượng Protobuf sẽ bỏ sót toàn bộ tầng xử lý RPC, `StreamObserver`, interceptor và mã lỗi gRPC."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong integration test, handler cố ý xử lý chậm; cách kiểm tra deadline nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ so sánh lớp được sinh từ file proto"
+            explanation: "Sai vì kiểm tra cấu trúc lớp sinh ra không liên quan gì tới hành vi runtime khi handler chạy vượt quá deadline."
+          - id: B
+            answer: "Đặt deadline ngắn và kiểm tra DEADLINE_EXCEEDED"
+            explanation: "Đúng vì gắn `.withDeadlineAfter(...)` ngắn hơn độ trễ giả lập của handler trên stub rồi xác nhận cuộc gọi ném `StatusRuntimeException` với mã `Status.Code.DEADLINE_EXCEEDED`."
+          - id: C
+            answer: "Tắt deadline và đợi đến khi mọi lời gọi đều kết thúc"
+            explanation: "Sai vì không đặt deadline thì kiểm thử sẽ không bao giờ kích hoạt được tình huống quá hạn `DEADLINE_EXCEEDED`."
+          - id: D
+            answer: "Đổi channel sang plaintext rồi so lỗi"
+            explanation: "Sai vì cơ chế deadline hoạt động giống nhau trên cả plaintext lẫn TLS; đổi sang plaintext không phải cách kiểm thử deadline."
+        correctAnswerId: B

@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Thiết kế Resource, URI và Phương thức HTTP"
+    questions:
+      - index: 0
+        question: "Thiết kế URI để định danh đơn hàng có mã o-42 theo hướng resource, lựa chọn nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `/getOrder/o-42` để biểu diễn thao tác đọc"
+            explanation: "Sai vì `/getOrder/o-42` đặt động từ `getOrder` vào URI theo kiểu RPC, không biểu diễn resource bằng danh từ."
+          - id: B
+            answer: "Dùng `/orders/find/o-42` để gọi chức năng tìm"
+            explanation: "Sai vì `/orders/find/o-42` đưa hành động `find` vào đường dẫn thay vì để phương thức HTTP `GET` thể hiện thao tác đọc."
+          - id: C
+            answer: "Dùng `/actions/orders/o-42` để gom các lệnh"
+            explanation: "Sai vì `/actions/orders/o-42` mô hình hóa URI theo lệnh/hành động thay vì định danh trực tiếp tập hợp và thực thể đơn hàng."
+          - id: D
+            answer: "Dùng `/orders/o-42` để định danh một đơn hàng"
+            explanation: "Đúng vì `/orders/o-42` dùng danh từ số nhiều `orders` cho collection và mã `o-42` cho đơn hàng cụ thể, kết hợp HTTP method để xác định hành động."
+        correctAnswerId: D
+      - index: 1
+        question: "Phát biểu nào thể hiện đúng tính safe của phương thức GET trong HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "GET có thể tạo resource khi server phản hồi mã 201"
+            explanation: "Sai vì `201 Created` và hành vi tạo mới resource thuộc phương thức không safe như `POST`, không phải ngữ nghĩa của `GET`."
+          - id: B
+            answer: "GET yêu cầu đọc mà không chủ đích sửa trạng thái"
+            explanation: "Đúng vì theo chuẩn HTTP, `GET` là phương thức safe (an toàn), chỉ nhằm lấy biểu diễn dữ liệu mà không chủ đích làm thay đổi trạng thái tài nguyên trên server."
+          - id: C
+            answer: "GET có thể cập nhật dữ liệu nếu request không mang body"
+            explanation: "Sai vì bất kể có request body hay không, `GET` không được dùng để thực hiện cập nhật dữ liệu trên server."
+          - id: D
+            answer: "GET có thể xóa resource nhờ query `delete=true`"
+            explanation: "Sai vì dùng `GET` kèm tham số như `delete=true` để xóa resource vi phạm tính safe và dễ gây xóa nhầm bởi crawler hoặc cache."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi thiết kế PUT để cập nhật một resource tại URI xác định, ý nghĩa chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế trạng thái resource theo biểu diễn gửi lên"
+            explanation: "Đúng vì `PUT` thay thế toàn bộ trạng thái hiện tại của resource tại URI đích bằng biểu diễn đầy đủ được gửi trong request body."
+          - id: B
+            answer: "Chỉ nối trường mới vào resource và giữ mọi trường cũ"
+            explanation: "Sai vì chỉ cập nhật từng phần hoặc giữ lại các trường không gửi lên là ngữ nghĩa của `PATCH`, không phải `PUT`."
+          - id: C
+            answer: "Luôn thêm một phần tử vào collection hiện tại"
+            explanation: "Sai vì thêm phần tử mới vào collection mà server tự cấp URI là vai trò của `POST` lên URI collection."
+          - id: D
+            answer: "Luôn tạo resource khác với URI do máy chủ tự cấp"
+            explanation: "Sai vì `PUT` tác động trực tiếp lên URI xác định mà client chỉ định, không phải luôn sinh URI mới khác ở phía server."
+        correctAnswerId: A
+      - index: 3
+        question: "Phát biểu nào đúng về PATCH so với PUT trong thiết kế REST API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm mọi định dạng PATCH đều idempotent"
+            explanation: "Sai vì `PATCH` không mặc định idempotent với mọi định dạng; ví dụ thao tác tăng giá trị hoặc thêm vào mảng có thể đổi kết quả nếu lặp lại."
+          - id: B
+            answer: "Yêu cầu tạo một URI mới sau mỗi lần cập nhật"
+            explanation: "Sai vì `PATCH` cập nhật ngay trên URI resource hiện có, không yêu cầu tạo URI mới sau mỗi lần sửa."
+          - id: C
+            answer: "Thay thế toàn bộ resource bằng biểu diễn hoàn chỉnh"
+            explanation: "Sai vì thay thế toàn bộ resource bằng biểu diễn hoàn chỉnh là ngữ nghĩa của `PUT`, không phải `PATCH`."
+          - id: D
+            answer: "Áp dụng thay đổi một phần theo patch document"
+            explanation: "Đúng vì `PATCH` dùng để áp dụng tập các thay đổi cục bộ (partial update) mô tả trong patch document lên resource tại URI đích."
+        correctAnswerId: D
+      - index: 4
+        question: "POST /orders đã tạo xong một đơn hàng mới; phản hồi nào giúp client biết URI resource mới rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả `200 OK` và để client suy ra URI từ request"
+            explanation: "Sai vì `200 OK` không thể hiện rõ việc đã tạo mới resource và buộc client tự suy đoán URI thay vì nhận trực tiếp từ server."
+          - id: B
+            answer: "Trả `204 No Content` và dùng `ETag` như URI mới"
+            explanation: "Sai vì `204 No Content` không mang biểu diễn tạo mới và header `ETag` dùng để định danh phiên bản nội dung chứ không chỉ định URI."
+          - id: C
+            answer: "Trả `201 Created` kèm `Location` resource mới"
+            explanation: "Đúng vì `201 Created` báo hiệu resource đã được tạo thành công và header `Location` cung cấp chính xác URI của đơn hàng mới."
+          - id: D
+            answer: "Trả `202 Accepted` dù không còn tác vụ chờ xử lý"
+            explanation: "Sai vì `202 Accepted` chỉ dùng cho xử lý bất đồng bộ còn đang chờ thực thi, không phù hợp khi đơn hàng đã tạo xong."
+        correctAnswerId: C
+      - index: 5
+        question: "Vì sao DELETE được xem là phương thức idempotent theo ngữ nghĩa HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì DELETE không cần xác thực hay kiểm tra quyền"
+            explanation: "Sai vì tính idempotent nói về tác động lặp lại lên trạng thái resource, không liên quan đến việc bỏ qua xác thực hay phân quyền."
+          - id: B
+            answer: "Lặp DELETE không đổi tác động cuối lên resource"
+            explanation: "Đúng vì gọi `DELETE` một lần hay nhiều lần liên tiếp lên cùng URI đều dẫn đến trạng thái cuối cùng giống nhau là resource không còn tồn tại."
+          - id: C
+            answer: "Vì các lần DELETE phải trả cùng một HTTP status"
+            explanation: "Sai vì tính idempotent không bắt buộc các lần gọi trả cùng mã trạng thái; lần đầu có thể trả `200`/`204` còn lần sau trả `404`."
+          - id: D
+            answer: "Vì server luôn phục hồi resource sau khi xóa xong"
+            explanation: "Sai vì server không tự khôi phục resource sau khi xóa; chính vì resource vẫn ở trạng thái đã xóa nên các lần xóa sau không làm đổi kết quả."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Mã trạng thái HTTP trong REST API"
+    questions:
+      - index: 0
+        question: "Yêu cầu xuất báo cáo mới được nhận vào hàng đợi, chưa xử lý xong và chưa tạo resource kết quả; nên trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả `200 OK` vì server đã nhận được yêu cầu"
+            explanation: "Sai vì `200 OK` ngụ ý yêu cầu đã được xử lý xong ngay và có kết quả đồng bộ."
+          - id: B
+            answer: "Trả `201 Created` vì báo cáo đã sẵn sàng"
+            explanation: "Sai vì `201 Created` chỉ dùng khi resource kết quả (báo cáo) đã được tạo xong và sẵn sàng để truy cập."
+          - id: C
+            answer: "Trả `202 Accepted` vì xử lý vẫn chưa hoàn tất"
+            explanation: "Đúng vì `202 Accepted` cho biết server đã tiếp nhận yêu cầu hợp lệ vào hàng đợi để xử lý bất đồng bộ dù kết quả chưa hoàn tất."
+          - id: D
+            answer: "Trả `204 No Content` vì kết quả chưa có body"
+            explanation: "Sai vì `204 No Content` có nghĩa yêu cầu đã thực hiện xong hoàn toàn nhưng không cần trả body, khác với tác vụ còn đang chờ xử lý."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi endpoint trả trạng thái 204 No Content, phần response body phải thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi JSON rỗng `{}` để client xác nhận response"
+            explanation: "Sai vì chuẩn HTTP quy định phản hồi `204 No Content` không được phép chứa message body, kể cả đối tượng JSON `{}`."
+          - id: B
+            answer: "Gửi JSON `null` để client vẫn parse được dữ liệu"
+            explanation: "Sai vì gửi JSON `null` vẫn là gửi một payload trong body, vi phạm định nghĩa của mã `204`."
+          - id: C
+            answer: "Không gửi bất kỳ nội dung nào trong phần body"
+            explanation: "Đúng vì theo đặc tả HTTP, phản hồi `204 No Content` tuyệt đối không mang response body."
+          - id: D
+            answer: "Luôn gửi chuỗi rỗng có `Content-Type` là JSON"
+            explanation: "Sai vì `204 No Content` không chứa nội dung body nên không gửi payload chuỗi rỗng kèm JSON body."
+        correctAnswerId: C
+      - index: 2
+        question: "Client gửi JSON lỗi cú pháp nên server không thể phân tích request body, mã nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`415 Unsupported Media Type` vì loại body không hỗ trợ"
+            explanation: "Sai vì `415 Unsupported Media Type` dùng khi `Content-Type` không được hỗ trợ, còn ở đây media type là JSON nhưng nội dung sai cú pháp."
+          - id: B
+            answer: "`400 Bad Request` vì cú pháp request không hợp lệ"
+            explanation: "Đúng vì `400 Bad Request` biểu thị request không hợp lệ về mặt cú pháp khiến server không thể parse được JSON."
+          - id: C
+            answer: "`409 Conflict` vì dữ liệu xung đột trạng thái"
+            explanation: "Sai vì `409 Conflict` phản ánh xung đột với trạng thái hiện tại của resource, không phải lỗi cú pháp JSON."
+          - id: D
+            answer: "`422 Unprocessable Content` vì vi phạm nghiệp vụ"
+            explanation: "Sai vì `422 Unprocessable Content` thường dùng khi cú pháp JSON hợp lệ nhưng ngữ nghĩa hoặc dữ liệu nghiệp vụ không hợp lệ."
+        correctAnswerId: B
+      - index: 3
+        question: "Endpoint yêu cầu Bearer authentication nhưng client không cung cấp token; phản hồi thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`404 Not Found` vì không xác minh được danh tính"
+            explanation: "Sai vì `404 Not Found` báo không tìm thấy tài nguyên, không phản ánh việc thiếu thông tin xác thực."
+          - id: B
+            answer: "`409 Conflict` vì token xung đột với trạng thái"
+            explanation: "Sai vì `409 Conflict` dùng cho xung đột trạng thái tài nguyên, không liên quan đến thiếu Bearer token."
+          - id: C
+            answer: "`403 Forbidden` vì thiếu quyền trên từng resource"
+            explanation: "Sai vì `403 Forbidden` dùng khi server đã biết danh tính nhưng từ chối quyền, còn trường hợp này client chưa gửi thông tin xác thực."
+          - id: D
+            answer: "`401 Unauthorized` kèm header `WWW-Authenticate`"
+            explanation: "Đúng vì `401 Unauthorized` báo request thiếu thông tin xác thực hợp lệ và header `WWW-Authenticate` chỉ dẫn cơ chế `Bearer` cần dùng."
+        correctAnswerId: D
+      - index: 4
+        question: "Client đã được xác thực nhưng không có quyền xem báo cáo; mã nào phản ánh rõ nhất việc từ chối quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`422 Unprocessable Content` vì JSON sai cấu trúc"
+            explanation: "Sai vì `422 Unprocessable Content` liên quan đến lỗi dữ liệu/ngữ nghĩa payload, không phải phân quyền truy cập."
+          - id: B
+            answer: "`404 Not Found` vì báo cáo chắc chắn chưa tồn tại"
+            explanation: "Sai vì `404 Not Found` chỉ dùng khi tài nguyên không tồn tại (hoặc cố tình ẩn resource), không phản ánh trực tiếp lý do từ chối quyền."
+          - id: C
+            answer: "`401 Unauthorized` vì client chưa được xác thực"
+            explanation: "Sai vì `401 Unauthorized` áp dụng khi client chưa xác thực hoặc credential không hợp lệ, trong khi ở đây client đã xác thực rồi."
+          - id: D
+            answer: "`403 Forbidden` vì không có quyền đọc báo cáo"
+            explanation: "Đúng vì `403 Forbidden` thể hiện rõ server đã hiểu danh tính client nhưng từ chối cho phép truy cập tài nguyên do thiếu quyền."
+        correctAnswerId: D
+      - index: 5
+        question: "Resource /invoices/7 tồn tại nhưng không hỗ trợ PATCH; cặp status và header nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`405 Method Not Allowed` kèm header `Allow`"
+            explanation: "Đúng vì `405 Method Not Allowed` báo resource tồn tại nhưng không hỗ trợ phương thức `PATCH`, và header `Allow` liệt kê các method hợp lệ."
+          - id: B
+            answer: "`409 Conflict` đi kèm header `Location`"
+            explanation: "Sai vì `409 Conflict` và `Location` không dùng để thông báo phương thức HTTP không được phép trên URI."
+          - id: C
+            answer: "`415 Unsupported Media Type` kèm `Accept`"
+            explanation: "Sai vì `415 Unsupported Media Type` nói về định dạng body không hỗ trợ và `Accept` là request header của client, không phải thông báo method hợp lệ."
+          - id: D
+            answer: "`404 Not Found` đi kèm header `ETag`"
+            explanation: "Sai vì resource `/invoices/7` vẫn tồn tại nên không trả `404 Not Found`, và `ETag` không liệt kê các phương thức được hỗ trợ."
+        correctAnswerId: A
+      - index: 6
+        question: "Client muốn chỉnh sửa đơn hàng đã khóa, xung đột với trạng thái hiện tại; mã nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`400 Bad Request` khi URI sai cấu trúc cú pháp"
+            explanation: "Sai vì `400 Bad Request` dùng cho lỗi cú pháp request hoặc URI, không phản ánh xung đột trạng thái nghiệp vụ của đơn hàng."
+          - id: B
+            answer: "`409 Conflict` do sửa trái trạng thái đơn hàng"
+            explanation: "Đúng vì `409 Conflict` chỉ ra yêu cầu không thể hoàn thành do mâu thuẫn với trạng thái hiện tại của resource (đơn hàng đã khóa)."
+          - id: C
+            answer: "`404 Not Found` khi đơn hàng hoàn toàn không có"
+            explanation: "Sai vì đơn hàng vẫn tồn tại trên hệ thống, chỉ đang ở trạng thái khóa nên không phù hợp trả `404 Not Found`."
+          - id: D
+            answer: "`503 Service Unavailable` khi dịch vụ tạm ngưng"
+            explanation: "Sai vì `503 Service Unavailable` là lỗi hệ thống tạm ngừng hoạt động phía server, không phải xung đột trạng thái một đơn hàng."
+        correctAnswerId: B
+      - index: 7
+        question: "API giới hạn 100 request mỗi phút và client đã vượt mức; phản hồi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`429 Too Many Requests` do client vượt quota"
+            explanation: "Đúng vì `429 Too Many Requests` là mã chuẩn HTTP báo client đã gửi quá số lượng request cho phép trong khoảng thời gian giới hạn."
+          - id: B
+            answer: "`408 Request Timeout` kèm thời gian xử lý cũ"
+            explanation: "Sai vì `408 Request Timeout` báo server chờ quá lâu để nhận trọn vẹn request từ client, không phải vượt ngưỡng rate limit."
+          - id: C
+            answer: "`403 Forbidden` kèm ETag của response bị chặn"
+            explanation: "Sai vì `403 Forbidden` biểu thị thiếu quyền truy cập và `ETag` là thẻ phiên bản nội dung, không dùng để báo vượt hạn mức."
+          - id: D
+            answer: "`503 Service Unavailable` kèm URI của resource"
+            explanation: "Sai vì `503 Service Unavailable` phản ánh dịch vụ phía server tạm không sẵn sàng chung chứ không báo lỗi giới hạn tần suất theo client."
+        correctAnswerId: A
+      - index: 8
+        question: "Server gặp lỗi nội bộ không mong muốn khi xử lý một request hợp lệ; mã nào phản ánh lỗi đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`409 Conflict` vì trạng thái resource xung đột"
+            explanation: "Sai vì `409 Conflict` là lỗi phía client gửi yêu cầu mâu thuẫn với trạng thái resource, không phải sự cố nội bộ không mong muốn của server."
+          - id: B
+            answer: "`400 Bad Request` vì payload sai cú pháp request"
+            explanation: "Sai vì request đã hợp lệ về cú pháp nên không thể trả `400 Bad Request`."
+          - id: C
+            answer: "`500 Internal Server Error` do lỗi phía server"
+            explanation: "Đúng vì `500 Internal Server Error` cho biết server gặp lỗi không lường trước khiến không thể hoàn thành một request vốn hợp lệ."
+          - id: D
+            answer: "`429 Too Many Requests` vì client vượt hạn mức"
+            explanation: "Sai vì `429 Too Many Requests` dùng cho trường hợp client vượt giới hạn tần suất gọi API."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Cache, Điều kiện ETag, Idempotency và Phân trang"
+    questions:
+      - index: 0
+        question: "GET kèm If-None-Match với ETag vẫn khớp biểu diễn hiện tại; server nên phản hồi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`304 Not Modified` và không gửi response body"
+            explanation: "Đúng vì khi `ETag` trong `If-None-Match` trùng với phiên bản hiện tại, server trả `304 Not Modified` không kèm body để client dùng bản cache cũ."
+          - id: B
+            answer: "`206 Partial Content` và chỉ gửi trường khác biệt"
+            explanation: "Sai vì `206 Partial Content` dùng cho range request tải từng phần byte của tài nguyên, không phải phản hồi xác nhận cache còn mới."
+          - id: C
+            answer: "`412 Precondition Failed` và yêu cầu gửi lại"
+            explanation: "Sai vì `412 Precondition Failed` dùng cho các phương thức cập nhật (như `If-Match` thất bại), không trả cho `GET` có `If-None-Match` khớp."
+          - id: D
+            answer: "`200 OK` và trả lại toàn bộ representation cũ"
+            explanation: "Sai vì trả `200 OK` kèm toàn bộ dữ liệu cũ sẽ làm mất lợi ích tiết kiệm băng thông của conditional GET."
+        correctAnswerId: A
+      - index: 1
+        question: "Client gửi PUT kèm If-Match chứa ETag cũ, không còn khớp resource; mã nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`428 Precondition Required` dù đã có If-Match"
+            explanation: "Sai vì `428 Precondition Required` chỉ trả khi client quên gửi header điều kiện bắt buộc, còn ở đây client đã gửi `If-Match`."
+          - id: B
+            answer: "`409 Conflict` là mã bắt buộc cho mọi ETag cũ"
+            explanation: "Sai vì theo chuẩn HTTP cho conditional request, khi `If-Match` không thỏa điều kiện thì mã chuẩn là `412`, không phải `409` bắt buộc."
+          - id: C
+            answer: "`304 Not Modified` vì client đã giữ bản sao cũ"
+            explanation: "Sai vì `304 Not Modified` dành cho request đọc (`GET`/`HEAD`) khi dữ liệu chưa đổi, không dùng cho `PUT` bị sai phiên bản."
+          - id: D
+            answer: "`412 Precondition Failed` vì điều kiện không khớp"
+            explanation: "Đúng vì `412 Precondition Failed` báo điều kiện trong `If-Match` không còn đúng với `ETag` hiện tại, giúp chặn ghi đè dữ liệu mới."
+        correctAnswerId: D
+      - index: 2
+        question: "Response chứa dữ liệu riêng và yêu cầu không cache nào được lưu lại; Cache-Control nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Cache-Control: max-age=3600` để giữ response lâu"
+            explanation: "Sai vì `max-age=3600` cho phép lưu và tái sử dụng response trong 3600 giây, trái với yêu cầu không lưu trữ."
+          - id: B
+            answer: "`Cache-Control: no-store` để ngăn lưu response"
+            explanation: "Đúng vì `Cache-Control: no-store` cấm cả cache trình duyệt lẫn proxy trung gian lưu trữ bất kỳ phần nào của request/response."
+          - id: C
+            answer: "`Cache-Control: public` để cache dùng chung response"
+            explanation: "Sai vì `Cache-Control: public` cho phép các shared cache dùng chung lưu lại response, gây lộ dữ liệu riêng tư."
+          - id: D
+            answer: "`Cache-Control: no-cache` để cấm hoàn toàn lưu trữ"
+            explanation: "Sai vì `no-cache` vẫn cho phép lưu bản sao trong cache nhưng buộc phải revalidate với server trước khi dùng lại, không cấm lưu trữ hoàn toàn."
+        correctAnswerId: B
+      - index: 3
+        question: "POST thanh toán có thể bị client gửi lại do timeout; làm sao giảm nguy cơ tạo hai giao dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi POST thành GET để cache loại yêu cầu trùng"
+            explanation: "Sai vì `GET` là phương thức safe dùng để đọc dữ liệu, không được dùng để thực hiện giao dịch thanh toán làm thay đổi trạng thái."
+          - id: B
+            answer: "Giữ nguyên idempotency key cho cùng giao dịch"
+            explanation: "Đúng vì dùng cùng một `Idempotency-Key` cho các lần retry của cùng giao dịch giúp server nhận diện yêu cầu trùng và chỉ xử lý một lần."
+          - id: C
+            answer: "Tăng timeout client đến khi request chắc chắn xong"
+            explanation: "Sai vì tăng timeout vẫn không ngăn được lỗi rớt mạng giữa chừng khiến client không nhận được response và buộc phải gửi lại."
+          - id: D
+            answer: "Tạo request ID khác nhau cho mỗi lần client retry"
+            explanation: "Sai vì tạo ID mới cho mỗi lần retry làm server xem đó là các giao dịch độc lập khác nhau và thực hiện trừ tiền nhiều lần."
+        correctAnswerId: B
+      - index: 4
+        question: "Nhược điểm nào có thể gặp khi dùng offset pagination trên tập dữ liệu thường xuyên thêm hoặc xóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi giữa các trang có thể gây trùng hoặc sót"
+            explanation: "Đúng vì khi bản ghi được chèn hoặc xóa ở các trang trước, vị trí offset dịch chuyển khiến trang kế tiếp có thể lặp lại bản ghi cũ hoặc bỏ sót bản ghi."
+          - id: B
+            answer: "Offset luôn làm API trả mã 429 khi dữ liệu lớn"
+            explanation: "Sai vì offset pagination có thể chậm khi offset lớn nhưng không tự động khiến API trả mã rate limit `429`."
+          - id: C
+            answer: "Không cần sort thì thứ tự trang vẫn luôn ổn định"
+            explanation: "Sai vì nếu không có sắp xếp xác định thì ngay cả khi dữ liệu không đổi, thứ tự trang vẫn có thể không ổn định."
+          - id: D
+            answer: "Offset buộc API phải bỏ hết điều kiện lọc dữ liệu"
+            explanation: "Sai vì offset pagination hoàn toàn có thể kết hợp với các tham số lọc dữ liệu như bình thường."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi nào cursor pagination thường hữu ích hơn offset pagination cho một feed cập nhật liên tục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi cần tiếp tục từ mốc trong thứ tự xác định"
+            explanation: "Đúng vì cursor neo theo mốc phần tử cuối cùng đã đọc trong một thứ tự xác định, tránh bị trượt trang khi feed có mục mới chèn lên đầu."
+          - id: B
+            answer: "Khi cần mọi trang luôn có đúng số item cố định"
+            explanation: "Sai vì trang cuối của bất kỳ kiểu phân trang nào cũng có thể ít phần tử hơn kích thước trang; ưu điểm của cursor là độ ổn định mốc đọc."
+          - id: C
+            answer: "Khi cần truy cập thẳng trang N mà không cần sort"
+            explanation: "Sai vì cursor pagination không hỗ trợ nhảy thẳng tới trang N tùy ý và vẫn bắt buộc phải có thứ tự sort ổn định."
+          - id: D
+            answer: "Khi muốn thay thế hoàn toàn filter của collection"
+            explanation: "Sai vì cursor chỉ giải quyết việc di chuyển trang tuần tự, không thay thế các điều kiện lọc dữ liệu của collection."
+        correctAnswerId: A
+      - index: 6
+        question: "Để cursor pagination không mơ hồ khi nhiều bản ghi cùng createdAt, nên sắp xếp thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ sort theo createdAt và bỏ qua mọi giá trị trùng"
+            explanation: "Sai vì chỉ sort theo `createdAt` khi trùng giá trị sẽ khiến thứ tự giữa các bản ghi cùng mốc thời gian không xác định, dễ bỏ sót khi cắt trang."
+          - id: B
+            answer: "Dùng offset thay cho sort để giữ trang cố định"
+            explanation: "Sai vì quay lại dùng offset không giải quyết được vấn đề thứ tự trùng và còn gặp lỗi dịch trang khi dữ liệu biến động."
+          - id: C
+            answer: "Sort theo createdAt rồi thêm ID làm khóa phân định"
+            explanation: "Đúng vì kết hợp `createdAt` với một trường duy nhất như `id` làm tie-breaker tạo ra thứ tự toàn phần xác định để cursor định vị chính xác."
+          - id: D
+            answer: "Đảo thứ tự sort ngẫu nhiên khi lấy trang tiếp theo"
+            explanation: "Sai vì thay đổi thứ tự sort ngẫu nhiên giữa các trang làm phá vỡ tính liên tục và khiến kết quả phân trang sai lệch."
+        correctAnswerId: C
+      - index: 7
+        question: "URI nào diễn đạt collection đơn hàng với query parameter cho lọc trạng thái và sắp xếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`/orders/action?status=pending&sort=createdAt`"
+            explanation: "Sai vì đưa `/action` vào path làm URI mang tính hành động thay vì biểu diễn trực tiếp tập hợp resource `orders`."
+          - id: B
+            answer: "`/orders/filter/pending/sort/createdAt`"
+            explanation: "Sai vì nhúng tham số lọc và sắp xếp vào path segment (`/filter/.../sort/...`) làm đường dẫn cứng nhắc và sai quy ước collection."
+          - id: C
+            answer: "`/orders?status=pending&sort=createdAt`"
+            explanation: "Đúng vì `/orders` định danh collection đơn hàng, còn `status` và `sort` được truyền qua query parameter để lọc và sắp xếp tập kết quả."
+          - id: D
+            answer: "`/getOrders?state=pending&order=createdAt`"
+            explanation: "Sai vì `/getOrders` chứa động từ theo kiểu RPC thay vì dùng danh từ `/orders` cùng phương thức `GET`."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Hợp đồng dữ liệu, OpenAPI và Problem Details"
+    questions:
+      - index: 0
+        question: "API thêm một trường tùy chọn vào JSON response nhưng giữ nguyên các trường cũ; đánh giá nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn làm hỏng mọi client bất kể cách parse JSON"
+            explanation: "Sai vì các JSON client chuẩn chỉ đọc các trường mình cần và bỏ qua các trường mới chưa dùng."
+          - id: B
+            answer: "Thường tương thích với client bỏ qua trường lạ"
+            explanation: "Đúng vì việc thêm trường tùy chọn mới mà không đổi hay xóa trường cũ thường là thay đổi tương thích ngược nếu client bỏ qua unknown properties."
+          - id: C
+            answer: "Buộc client phải thay HTTP method của yêu cầu"
+            explanation: "Sai vì mở rộng cấu trúc JSON response không liên quan đến việc thay đổi HTTP method của request."
+          - id: D
+            answer: "Bắt buộc chuyển tất cả endpoint sang version mới"
+            explanation: "Sai vì đây thường là non-breaking change nên không bắt buộc phải nâng cấp toàn bộ endpoint lên version mới."
+        correctAnswerId: B
+      - index: 1
+        question: "Muốn bỏ một trường response mà client cũ đang phụ thuộc, cách xử lý thay đổi hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh giá breaking change và công bố lộ trình phiên bản"
+            explanation: "Đúng vì xóa trường đang được dùng là breaking change, cần đánh giá tác động, thông báo deprecation và công bố lộ trình phiên bản mới."
+          - id: B
+            answer: "Đổi mã 200 thành 204 để client tự xử lý thiếu trường"
+            explanation: "Sai vì `204 No Content` không có body, hoàn toàn phá vỡ cấu trúc API của các client đang mong đợi dữ liệu JSON."
+          - id: C
+            answer: "Giữ URI cũ và âm thầm thay schema response hiện tại"
+            explanation: "Sai vì âm thầm đổi schema trên URI cũ sẽ làm các client hiện hữu gặp lỗi parse hoặc thiếu dữ liệu mà không được báo trước."
+          - id: D
+            answer: "Xóa trường ngay rồi chỉ cập nhật phần mô tả API"
+            explanation: "Sai vì xóa trường ngay lập tức sẽ làm hỏng ứng dụng phía client dù tài liệu API có được cập nhật."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong Problem Details dạng application/problem+json, field nào chứa mã trạng thái HTTP dạng số nếu được cung cấp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`title` chứa URL định danh cho loại lỗi tương ứng"
+            explanation: "Sai vì `title` là chuỗi mô tả ngắn gọn, dễ đọc cho loại lỗi chứ không chứa URL định danh."
+          - id: B
+            answer: "`status` chứa mã HTTP dạng số của phản hồi lỗi"
+            explanation: "Đúng vì theo RFC 9457 (và RFC 7807), trường `status` mang mã trạng thái HTTP dạng số nguyên (ví dụ `400`, `404`) của lỗi phát sinh."
+          - id: C
+            answer: "`instance` chứa toàn bộ request body gây ra lỗi"
+            explanation: "Sai vì `instance` là một URI tham chiếu đến lần phát sinh lỗi cụ thể, không chứa toàn bộ request body."
+          - id: D
+            answer: "`type` chứa mã HTTP ở dạng URI của lỗi phát sinh"
+            explanation: "Sai vì `type` là URI định danh loại vấn đề (problem type), không dùng để chứa mã HTTP dạng số."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong OpenAPI, mô tả operation POST /orders và schema dùng chung được tổ chức phù hợp thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`externalDocs` chứa method; schema nằm trong `paths`"
+            explanation: "Sai vì `externalDocs` chỉ dùng dẫn tới tài liệu ngoài, còn định nghĩa operation nằm trong `paths`, không phải chứa schema."
+          - id: B
+            answer: "`servers` chứa operation; schema nằm trong `security`"
+            explanation: "Sai vì `servers` khai báo URL máy chủ API và `security` khai báo yêu cầu xác thực chứ không lưu operation hay schema."
+          - id: C
+            answer: "`tags` chứa request body; schema nằm trong `info`"
+            explanation: "Sai vì `tags` dùng để nhóm endpoint theo chủ đề và `info` chứa metadata chung của API như tên, phiên bản."
+          - id: D
+            answer: "`paths` chứa operation; schema có thể nằm ở `components`"
+            explanation: "Đúng vì theo cấu trúc OpenAPI, từng endpoint và method (`post`) khai báo trong `paths`, còn các schema tái sử dụng đặt trong `components/schemas`."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi thay implementation của REST API, kiểm thử nào trực tiếp phát hiện response lệch hợp đồng OpenAPI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Smoke test chỉ kiểm tra endpoint có trả mã 2xx"
+            explanation: "Sai vì smoke test chỉ kiểm tra nhanh endpoint có phản hồi mã 2xx, không đối chiếu chi tiết schema hay các trường trong JSON response."
+          - id: B
+            answer: "Load test đo throughput khi traffic tăng liên tục"
+            explanation: "Sai vì load test đo hiệu năng và khả năng chịu tải của hệ thống, không kiểm tra cấu trúc hợp đồng dữ liệu."
+          - id: C
+            answer: "Unit test riêng thuật toán sắp xếp ở repository"
+            explanation: "Sai vì unit test ở tầng repository chỉ kiểm tra logic nội bộ một hàm, không bao quát hợp đồng HTTP đầu ra."
+          - id: D
+            answer: "Contract test so status và response với API contract"
+            explanation: "Đúng vì contract test xác minh status code, header và cấu trúc response thực tế tuân thủ đúng đặc tả OpenAPI đã cam kết."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Xác thực, Phân quyền, Rate Limit và CORS"
+    questions:
+      - index: 0
+        question: "API có issuer và audience xác định cho JWT Bearer; server cần kiểm tra token thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ giải mã payload để lấy role client tự khai"
+            explanation: "Sai vì payload JWT chỉ được mã hóa Base64Url chứ không mã hóa bí mật; tin vào payload mà không verify chữ ký cho phép kẻ tấn công giả mạo role."
+          - id: B
+            answer: "Chuyển JWT vào query string để tự động xác thực"
+            explanation: "Sai vì đặt JWT trên query string dễ làm lộ token qua lịch sử trình duyệt, proxy và server access log."
+          - id: C
+            answer: "Kiểm tra chữ ký, hạn dùng, issuer và audience"
+            explanation: "Đúng vì server phải xác minh chữ ký bằng khóa tin cậy cùng với thời hạn (`exp`/`nbf`), `iss` (issuer) và `aud` (audience) đúng quy định."
+          - id: D
+            answer: "Tin mọi thuật toán ghi trong header do client gửi"
+            explanation: "Sai vì tin mù quáng mọi giá trị `alg` trong header (như `alg: none` hoặc nhầm khóa đối xứng/bất đối xứng) là lỗ hổng bảo mật nghiêm trọng."
+        correctAnswerId: C
+      - index: 1
+        question: "Để chống Broken Object Level Authorization trên GET /orders/123, server cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra token có chữ ký của issuer tin cậy"
+            explanation: "Sai vì token hợp lệ chỉ chứng minh danh tính người dùng (authentication), không đảm bảo người đó sở hữu hoặc được xem đơn hàng `123`."
+          - id: B
+            answer: "Kiểm tra principal có quyền với đơn hàng 123"
+            explanation: "Đúng vì để chống BOLA/IDOR, server bắt buộc phải kiểm tra quyền sở hữu hoặc quyền truy cập của principal hiện tại đối với chính đối tượng `123`."
+          - id: C
+            answer: "Chỉ dùng mã UUID khó đoán thay cho số đơn hàng"
+            explanation: "Sai vì dùng UUID chỉ làm khó đoán ID (security through obscurity), không thay thế được bước kiểm tra phân quyền thực sự nếu ID bị lộ."
+          - id: D
+            answer: "Chỉ giới hạn tần suất các request cho mỗi IP"
+            explanation: "Sai vì rate limit theo IP chỉ hạn chế spam request chứ không ngăn được người dùng hợp lệ đọc trái phép dữ liệu của người khác."
+        correctAnswerId: B
+      - index: 2
+        question: "Client có JWT hợp lệ nhưng thiếu quyền admin để gọi endpoint quản trị; xử lý thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả 200 với body đánh dấu thao tác bị từ chối"
+            explanation: "Sai vì trả `200 OK` cho một thao tác bị từ chối quyền làm sai lệch ngữ nghĩa HTTP và gây nhầm lẫn cho client xử lý lỗi."
+          - id: B
+            answer: "Trả 404 bắt buộc và bỏ kiểm tra quyền truy cập"
+            explanation: "Sai vì bỏ qua bước kiểm tra quyền là lỗ hổng bảo mật, và `404` không phải cách thay thế cho cơ chế authorization."
+          - id: C
+            answer: "Trả 401 để buộc client xác thực lại từ đầu"
+            explanation: "Sai vì `401 Unauthorized` chỉ dành cho trường hợp thiếu hoặc sai thông tin xác thực; client ở đây đã có JWT hợp lệ."
+          - id: D
+            answer: "Trả 403 vì danh tính đã xác thực nhưng thiếu quyền"
+            explanation: "Đúng vì client đã xác thực thành công nhưng không đủ quyền admin nên mã chuẩn HTTP cần trả về là `403 Forbidden`."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi API giới hạn request theo tài khoản đã đăng nhập, khóa đếm rate limit nên dựa trên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dựa vào mã trạng thái của request trước"
+            explanation: "Sai vì status code của request trước thay đổi theo kết quả xử lý, không định danh được tài khoản nào đang tiêu thụ hạn mức."
+          - id: B
+            answer: "Chỉ dựa vào URI mà mọi tài khoản cùng gọi"
+            explanation: "Sai vì chỉ khóa theo URI sẽ khiến tất cả người dùng dùng chung một bộ đếm, người này spam làm người khác bị chặn theo."
+          - id: C
+            answer: "Định danh principal đã xác thực của request"
+            explanation: "Đúng vì định danh principal đã xác thực (như `sub` hoặc `userId`) gắn chính xác hạn mức vào từng tài khoản bất kể người dùng đổi IP hay thiết bị."
+          - id: D
+            answer: "Chỉ dựa vào User-Agent do client tự cung cấp"
+            explanation: "Sai vì header `User-Agent` do client tự gửi lên và có thể bị giả mạo dễ dàng để vượt qua bộ đếm."
+        correctAnswerId: C
+      - index: 4
+        question: "Browser gửi cross-origin PUT kèm Authorization; request preflight thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`HEAD` kèm bearer token để kiểm tra cache từ xa"
+            explanation: "Sai vì `HEAD` là phương thức kiểm tra metadata của resource, không phải cơ chế preflight của CORS."
+          - id: B
+            answer: "`TRACE` nhằm kiểm tra từng proxy trên đường đi"
+            explanation: "Sai vì `TRACE` dùng để chẩn đoán đường đi HTTP và thường bị tắt vì lý do bảo mật, không dùng trong CORS."
+          - id: C
+            answer: "`OPTIONS` kèm `Origin` và method dự kiến trong header"
+            explanation: "Đúng vì trước request không đơn giản (method `PUT`, có header `Authorization`), trình duyệt tự gửi `OPTIONS` kèm `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers`."
+          - id: D
+            answer: "`GET` để tự xác thực toàn bộ URI trước khi sửa"
+            explanation: "Sai vì trình duyệt không dùng `GET` để thăm dò chính sách CORS cho một cross-origin `PUT`."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Content Negotiation, Kiểm thử Spring và Độ tin cậy"
+    questions:
+      - index: 0
+        question: "Client chỉ chấp nhận XML qua Accept, server chỉ hỗ trợ JSON và chọn từ chối thương lượng; mã nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`406 Not Acceptable` vì không có biểu diễn được chấp nhận"
+            explanation: "Đúng vì `406 Not Acceptable` báo server không thể tạo ra biểu diễn dữ liệu phù hợp với định dạng mà client yêu cầu trong header `Accept`."
+          - id: B
+            answer: "`400 Bad Request` khi không parse được query string"
+            explanation: "Sai vì `400 Bad Request` dùng cho lỗi cú pháp request, không phải khi hai bên không khớp định dạng response qua `Accept`."
+          - id: C
+            answer: "`415 Unsupported Media Type` khi body sai loại dữ liệu"
+            explanation: "Sai vì `415 Unsupported Media Type` áp dụng cho định dạng request body (`Content-Type`), không phải định dạng đầu ra (`Accept`)."
+          - id: D
+            answer: "`404 Not Found` khi resource không tìm thấy trên server"
+            explanation: "Sai vì resource vẫn tồn tại trên server, chỉ là không có biểu diễn XML theo yêu cầu nên không trả `404`."
+        correctAnswerId: A
+      - index: 1
+        question: "Client POST XML vào endpoint chỉ chấp nhận JSON, Content-Type là application/xml; mã nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`406 Not Acceptable` vì client không chấp nhận JSON"
+            explanation: "Sai vì `406 Not Acceptable` liên quan đến header `Accept` cho kiểu response, còn ở đây lỗi nằm ở `Content-Type` của request body."
+          - id: B
+            answer: "`422 Unprocessable Content` vì dữ liệu sai nghiệp vụ"
+            explanation: "Sai vì `422 Unprocessable Content` dùng khi server hiểu được media type nhưng dữ liệu bên trong sai ngữ nghĩa/ràng buộc nghiệp vụ."
+          - id: C
+            answer: "`500 Internal Server Error` vì server không hiểu body"
+            explanation: "Sai vì client gửi sai định dạng payload là lỗi phía client (`4xx`), không phải lỗi nội bộ server `500`."
+          - id: D
+            answer: "`415 Unsupported Media Type` vì body sai media type"
+            explanation: "Đúng vì `415 Unsupported Media Type` báo endpoint không hỗ trợ định dạng `application/xml` của payload gửi lên."
+        correctAnswerId: D
+      - index: 2
+        question: "Để truy dấu một request qua gateway và nhiều service, cơ chế nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi Authorization header đầy đủ vào mọi dòng log"
+            explanation: "Sai vì ghi nguyên văn `Authorization` header vào log làm rò rỉ token/bí mật xác thực và không giúp gom chuỗi gọi qua nhiều service."
+          - id: B
+            answer: "Chỉ lưu response body mà bỏ status và timestamp"
+            explanation: "Sai vì bỏ qua status và timestamp làm mất thông tin ngữ cảnh lỗi, cũng không liên kết được request giữa các service."
+          - id: C
+            answer: "Đặt User-Agent ngẫu nhiên tại mỗi service trung gian"
+            explanation: "Sai vì đổi `User-Agent` ngẫu nhiên ở mỗi service làm đứt gãy khả năng liên kết log theo cùng một luồng xử lý."
+          - id: D
+            answer: "Truyền trace ID xuyên suốt và log cùng định danh"
+            explanation: "Đúng vì truyền `trace ID` (hoặc correlation ID) qua header giữa gateway và các service rồi ghi vào log giúp ghép nối toàn bộ hành trình request."
+        correctAnswerId: D
+      - index: 3
+        question: "Kiểm thử HTTP cho POST /orders bằng Spring, cách nào xác minh resource được tạo đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra log có thông điệp bắt đầu tạo đơn"
+            explanation: "Sai vì chỉ kiểm tra log không chứng minh được HTTP contract (status, header) cũng như trạng thái dữ liệu đã lưu đúng."
+          - id: B
+            answer: "Gọi endpoint, assert 201, Location và dữ liệu lưu"
+            explanation: "Đúng vì gửi request HTTP thật qua `MockMvc` hoặc test client để kiểm tra mã `201`, header `Location` và xác minh dữ liệu đã lưu giúp kiểm chứng trọn vẹn đầu cuối."
+          - id: C
+            answer: "Chỉ assert hàm service trả object mà không gọi HTTP"
+            explanation: "Sai vì gọi trực tiếp hàm service bỏ qua tầng HTTP sẽ không kiểm tra được mapping URI, serialization JSON, status code và header."
+          - id: D
+            answer: "Chỉ đo response time khi chưa kiểm tra dữ liệu"
+            explanation: "Sai vì thời gian phản hồi không phản ánh tính đúng đắn của mã trạng thái hay dữ liệu đơn hàng được tạo."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong Spring MVC, muốn từ chối request DTO vi phạm @NotBlank, cách thông dụng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn `@Cacheable` để phát hiện dữ liệu request sai"
+            explanation: "Sai vì `@Cacheable` dùng để lưu cache kết quả phương thức, không có chức năng kích hoạt Bean Validation."
+          - id: B
+            answer: "Gắn `@Transactional` lên controller để validate body"
+            explanation: "Sai vì `@Transactional` quản lý giao dịch cơ sở dữ liệu, không dùng để kiểm tra ràng buộc `@NotBlank` trên DTO."
+          - id: C
+            answer: "Gắn `@Valid` vào DTO tham số và xử lý validation error"
+            explanation: "Đúng vì gắn `@Valid` vào tham số DTO kích hoạt Bean Validation kiểm tra `@NotBlank` trước khi vào logic controller và ném ngoại lệ validation để xử lý trả lỗi `4xx`."
+          - id: D
+            answer: "Gắn `@Async` rồi trả lỗi sau khi lưu bản ghi"
+            explanation: "Sai vì `@Async` chạy bất đồng bộ ở luồng khác, không dùng để chặn và từ chối ngay request body không hợp lệ."
+        correctAnswerId: C
+      - index: 5
+        question: "Để hạn chế hai client đồng thời ghi đè thay đổi của nhau khi cập nhật tồn kho, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Version/ETag với precondition hoặc optimistic locking"
+            explanation: "Đúng vì kiểm tra điều kiện qua `ETag`/`If-Match` ở tầng HTTP hoặc trường `@Version` (optimistic locking) ở tầng dữ liệu giúp phát hiện cập nhật xung đột và chặn ghi đè mù."
+          - id: B
+            answer: "Cookie chung cố định để chia sẻ trạng thái các client"
+            explanation: "Sai vì dùng chung cookie không ngăn được race condition khi hai request chạy song song cùng đọc một giá trị tồn kho cũ rồi ghi đè."
+          - id: C
+            answer: "`Cache-Control: public` trong mọi request cập nhật"
+            explanation: "Sai vì `Cache-Control: public` điều khiển việc lưu cache phản hồi đọc chứ không đồng bộ hóa các thao tác ghi đồng thời."
+          - id: D
+            answer: "HTTP redirect 302 cho cả hai transaction cạnh tranh"
+            explanation: "Sai vì `302` là mã chuyển hướng URI, không phải cơ chế kiểm soát cạnh tranh dữ liệu (concurrency control)."
+        correctAnswerId: A
+      - index: 6
+        question: "Dịch vụ tạm bảo trì vài phút; cách phản hồi nào giúp client retry phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`503 Service Unavailable` kèm `Retry-After`"
+            explanation: "Đúng vì `503 Service Unavailable` báo dịch vụ tạm thời không sẵn sàng và header `Retry-After` gợi ý khoảng thời gian client nên đợi trước khi thử lại."
+          - id: B
+            answer: "`408 Request Timeout` kèm ETag của dữ liệu trước"
+            explanation: "Sai vì `408 Request Timeout` là lỗi client gửi request quá chậm và `ETag` không chỉ dẫn thời điểm nên retry."
+          - id: C
+            answer: "`301 Moved Permanently` kèm `Cache-Control: public`"
+            explanation: "Sai vì `301 Moved Permanently` báo tài nguyên chuyển vĩnh viễn sang URI khác, không phù hợp cho bảo trì tạm thời."
+          - id: D
+            answer: "`500 Internal Server Error` với `Location` của resource"
+            explanation: "Sai vì `500 Internal Server Error` chỉ lỗi nội bộ bất ngờ và `Location` không cho client biết khi nào dịch vụ hoạt động lại."
+        correctAnswerId: A

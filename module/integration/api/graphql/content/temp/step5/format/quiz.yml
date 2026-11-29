@@ -1,0 +1,517 @@
+quiz:
+  - groupID: 1
+    groupName: "Thiết kế GraphQL Schema, Type và Query"
+    questions:
+      - index: 0
+        question: 'Trong schema GraphQL SDL, khai báo `type Article { id: ID! }` có nghĩa gì đối với `id`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giá trị `id` luôn được tạo tự động bởi server.'
+            explanation: 'Sai. Dấu `!` chỉ ràng buộc tính non-null trong kiểu dữ liệu, còn việc sinh `id` tự động hay lấy từ nguồn dữ liệu là do tầng ứng dụng quyết định.'
+          - id: B
+            answer: 'Giá trị `id` trả về không được là `null`.'
+            explanation: 'Đúng. Dấu chấm than `!` đánh dấu kiểu Non-Null, đảm bảo khi field `id` được trả về thì giá trị của nó luôn khác `null`.'
+          - id: C
+            answer: 'Giá trị `id` bắt buộc là số nguyên duy nhất.'
+            explanation: 'Sai. Scalar `ID` trong GraphQL được tuần tự hóa dưới dạng chuỗi (`String`) và có thể là UUID hoặc chuỗi bất kỳ, không bắt buộc phải là số nguyên.'
+          - id: D
+            answer: 'Giá trị `id` không thể dùng làm input argument.'
+            explanation: 'Sai. Kiểu `ID` và `ID!` đều là kiểu scalar hợp lệ để khai báo làm argument cho field hoặc làm field trong `input` type.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Kiểu gốc `Query` trong schema GraphQL thường có vai trò nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Liệt kê các kiểu scalar do server hỗ trợ.'
+            explanation: 'Sai. Các kiểu scalar (như `Int`, `String` hoặc custom scalar) được định nghĩa độc lập ở cấp schema chứ không nằm trong kiểu `Query`.'
+          - id: B
+            answer: 'Liệt kê các field dùng để thay đổi trạng thái dữ liệu.'
+            explanation: 'Sai. Các thao tác ghi hoặc thay đổi dữ liệu thuộc về kiểu gốc `Mutation`, không phải `Query`.'
+          - id: C
+            answer: 'Liệt kê các field mà client có thể truy vấn.'
+            explanation: 'Đúng. `Query` là root operation type định nghĩa các điểm vào (entry point) cho thao tác đọc dữ liệu mà client có thể gửi yêu cầu.'
+          - id: D
+            answer: 'Liệt kê các field phát sự kiện đến client.'
+            explanation: 'Sai. Các luồng phát sự kiện thời gian thực thuộc về kiểu gốc `Subscription`, không phải `Query`.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Kiểu GraphQL `[Book!]!` ràng buộc `null` như thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Danh sách không `null`; các phần tử không `null`.'
+            explanation: 'Đúng. Dấu `!` bên ngoài `[...]` đảm bảo danh sách không `null`, còn dấu `!` sau `Book` đảm bảo từng phần tử bên trong cũng không `null`.'
+          - id: B
+            answer: 'Danh sách có thể `null`; các phần tử có thể `null`.'
+            explanation: 'Sai. Trường hợp cả danh sách lẫn phần tử đều có thể `null` được khai báo là `[Book]` (không có dấu `!`).'
+          - id: C
+            answer: 'Danh sách không `null`; các phần tử có thể `null`.'
+            explanation: 'Sai. Khai báo cho danh sách non-null nhưng phần tử nullable phải là `[Book]!`, không có dấu `!` bên trong ngoặc vuông.'
+          - id: D
+            answer: 'Danh sách có thể `null`; các phần tử không `null`.'
+            explanation: 'Sai. Khai báo cho danh sách nullable nhưng phần tử non-null phải là `[Book!]`, không có dấu `!` ở ngoài ngoặc vuông.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Khi truy vấn một field trả về object, selection set phải đáp ứng điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Không cần selection set nếu field nhận một đối số.'
+            explanation: 'Sai. Dù field có nhận argument hay không, nếu kiểu trả về là object, interface hoặc union thì client vẫn bắt buộc mở `{ ... }` để chọn field con.'
+          - id: B
+            answer: 'Chỉ cần selection set nếu field trả danh sách object.'
+            explanation: 'Sai. Mọi field trả về kiểu composite (object đơn lẻ hay danh sách object) đều cần selection set, không chỉ riêng kiểu danh sách.'
+          - id: C
+            answer: 'Selection set phải chọn ít nhất một field con.'
+            explanation: 'Đúng. Theo đặc tả GraphQL, một field trả về object phải có selection set chứa ít nhất một field con cho tới khi chạm tới kiểu lá (`scalar` hoặc `enum`).'
+          - id: D
+            answer: 'Selection set phải chứa mọi field của kiểu object.'
+            explanation: 'Sai. GraphQL cho phép client chỉ chọn đúng những field cần thiết thay vì phải lấy toàn bộ các field của object.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Với biến `$id: ID!` trong GraphQL operation, client truyền giá trị bằng cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gửi giá trị qua `operationName` khi gọi operation.'
+            explanation: 'Sai. `operationName` chỉ dùng để chỉ định tên operation cần thực thi khi document có nhiều operation, không dùng để truyền giá trị biến.'
+          - id: B
+            answer: 'Gửi giá trị trong `variables` đi kèm operation.'
+            explanation: 'Đúng. Client gửi một map JSON trong trường `variables` song song với `query`, trong đó khóa `id` ánh xạ tới giá trị cho `$id`.'
+          - id: C
+            answer: 'Gửi giá trị qua `extensions` của request GraphQL.'
+            explanation: 'Sai. `extensions` dùng cho metadata bổ sung (như persisted queries hay tracing), không phải nơi truyền giá trị chuẩn cho biến operation.'
+          - id: D
+            answer: 'Gửi giá trị trong `arguments` ở cấp HTTP body.'
+            explanation: 'Sai. Đặc tả GraphQL over HTTP quy định body chuẩn chứa `query`, `operationName`, `variables` và `extensions`, không có trường cấp cao nhất tên `arguments`.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Kiểu `input` trong GraphQL schema chủ yếu dùng để làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khai báo kiểu `scalar` cho giá trị tùy ý.'
+            explanation: 'Sai. Kiểu nguyên thủy tùy chỉnh được khai báo bằng từ khóa `scalar`, còn `input` định nghĩa một đối tượng có cấu trúc gồm các input field.'
+          - id: B
+            answer: 'Định nghĩa object trả về trong kết quả `Query`.'
+            explanation: 'Sai. Kiểu object trả về trong kết quả dùng từ khóa `type`; GraphQL tách biệt `type` (output) và `input` để tránh phụ thuộc vòng hoặc field có resolver làm tham số.'
+          - id: C
+            answer: 'Liệt kê tập hằng số cố định như kiểu `enum`.'
+            explanation: 'Sai. Tập giá trị hằng số cố định được khai báo bằng từ khóa `enum`, không phải `input`.'
+          - id: D
+            answer: 'Khai báo cấu trúc object dùng làm đối số đầu vào.'
+            explanation: 'Đúng. Từ khóa `input` định nghĩa Input Object Type giúp gom nhiều tham số liên quan thành một cấu trúc đầu vào cho argument của query hoặc mutation.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Khác biệt nào đúng giữa GraphQL interface và union?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Interface định nghĩa enum; union định nghĩa input object.'
+            explanation: 'Sai. Cả `interface` và `union` đều là kiểu trừu tượng dùng cho output; chúng không định nghĩa `enum` hay `input`.'
+          - id: B
+            answer: 'Interface định nghĩa field chung; union liệt kê các kiểu.'
+            explanation: 'Đúng. `interface` khai báo tập field chung mà các object thực thi phải có, còn `union` chỉ gom một danh sách các object type khác nhau mà không ràng buộc field chung.'
+          - id: C
+            answer: 'Interface chỉ dùng trong mutation; union dùng trong query.'
+            explanation: 'Sai. Cả `interface` và `union` đều có thể làm kiểu trả về cho bất kỳ field nào ở `Query`, `Mutation` hay `Subscription`.'
+          - id: D
+            answer: 'Interface nhận scalar làm member; union chỉ nhận object.'
+            explanation: 'Sai. `interface` được implement bởi các object type (hoặc interface khác), không nhận scalar; `union` cũng chỉ chứa các object type.'
+        correctAnswerId: B
+      - index: 7
+        question: 'Field có kiểu `Node` interface; muốn chọn `title` chỉ có trên `Article`, client làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chọn thẳng `title` trên `Node` mà không dùng fragment.'
+            explanation: 'Sai. Vì `title` không được khai báo trên interface `Node`, việc chọn trực tiếp trên `Node` sẽ bị lỗi validation schema của GraphQL.'
+          - id: B
+            answer: 'Thêm directive `@skip` vào selection set trên `Node`.'
+            explanation: 'Sai. Directive `@skip` chỉ dùng để bỏ qua field có sẵn theo biến boolean, không có tác dụng thu hẹp kiểu cụ thể từ `Node` sang `Article`.'
+          - id: C
+            answer: 'Dùng `... on Article { title }` trong selection set.'
+            explanation: 'Đúng. Inline fragment `... on Article { title }` chỉ định rằng khi đối tượng thực tế có kiểu `Article` thì mới chọn thêm field `title`.'
+          - id: D
+            answer: 'Khai báo variable chứa `title` tại GraphQL operation.'
+            explanation: 'Sai. Variable dùng để truyền giá trị đầu vào cho argument, không dùng để chọn các field riêng của một kiểu cụ thể.'
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Resolver, Cơ chế thực thi và DataLoader"
+    questions:
+      - index: 0
+        question: 'Trong GraphQL Java, `DataFetcher` thực hiện vai trò nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Xác thực quyền của mọi subscription trong server.'
+            explanation: 'Sai. `DataFetcher` chịu trách nhiệm lấy dữ liệu cho từng field nói chung, không phải thành phần chuyên dùng để xác thực toàn bộ subscription.'
+          - id: B
+            answer: 'Chuyển query document thành schema khởi động.'
+            explanation: 'Sai. Việc phân tích cú pháp query document thuộc về parser (`Parser`) và dựng schema thuộc về `SchemaParser` / `SchemaGenerator`.'
+          - id: C
+            answer: 'Xác định các kiểu scalar hợp lệ cho argument.'
+            explanation: 'Sai. Việc kiểm tra và chuyển đổi giá trị scalar do `GraphQLScalarType` và `Coercing` đảm nhận, không phải `DataFetcher`.'
+          - id: D
+            answer: 'Gắn logic lấy giá trị cho field khi thực thi.'
+            explanation: 'Đúng. Trong GraphQL Java, mỗi field trên schema được gắn với một `DataFetcher` để tính toán hoặc truy xuất giá trị khi execution engine duyệt qua field đó.'
+        correctAnswerId: D
+      - index: 1
+        question: '`DataFetchingEnvironment.getArgument("id")` trong GraphQL Java dùng để làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lấy danh sách các field trong response GraphQL.'
+            explanation: 'Sai. Để kiểm tra các field con được client yêu cầu trong selection set, GraphQL Java cung cấp `getSelectionSet()`, không phải `getArgument()`.'
+          - id: B
+            answer: 'Lấy toàn bộ các mutation đã đăng ký trong schema.'
+            explanation: 'Sai. Danh sách mutation nằm ở định nghĩa `GraphQLSchema` (thông qua `getGraphQLSchema()`), không lấy từ `getArgument("id")`.'
+          - id: C
+            answer: 'Lấy danh sách các subscription đang hoạt động.'
+            explanation: 'Sai. `DataFetchingEnvironment` chứa ngữ cảnh thực thi của field hiện tại, không quản lý trạng thái các kết nối subscription.'
+          - id: D
+            answer: 'Lấy giá trị argument đã được xử lý theo schema.'
+            explanation: 'Đúng. `getArgument("id")` trả về giá trị của argument `id` truyền vào field hiện tại sau khi GraphQL Java đã giải biến (`variables`), áp dụng giá trị mặc định và ép kiểu (`coercion`).'
+        correctAnswerId: D
+      - index: 2
+        question: 'Resolver của field `Order.customer` được thực thi khi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khi field `customer` được chọn và cần giải quyết.'
+            explanation: 'Đúng. GraphQL chỉ thực thi `DataFetcher`/resolver của `Order.customer` khi client đưa `customer` vào selection set và đối tượng `Order` cha không `null`.'
+          - id: B
+            answer: 'Khi tạo một object `Order` trong repository.'
+            explanation: 'Sai. Repository chỉ tạo hoặc lấy thực thể `Order`; resolver của field con chỉ chạy trong pha thực thi GraphQL sau đó nếu field được yêu cầu.'
+          - id: C
+            answer: 'Khi khai báo type `Order` lần đầu trong schema.'
+            explanation: 'Sai. Lúc khởi động chỉ xây dựng cấu trúc schema và đăng ký mapping, chưa thực thi logic lấy dữ liệu của resolver.'
+          - id: D
+            answer: 'Với mọi `Order`, kể cả không chọn `customer`.'
+            explanation: 'Sai. Nếu client không chọn `customer` trong query, engine thực thi sẽ bỏ qua hoàn toàn resolver của field đó để tránh tính toán dư thừa.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Nếu resolver của một field nullable gặp lỗi, GraphQL thường trả kết quả ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Server xóa tất cả các field khác trong kết quả.'
+            explanation: 'Sai. Vì field đang ở dạng nullable, lỗi chỉ ảnh hưởng cục bộ đến field đó (hoặc lan lên tới ancestor nullable gần nhất), các field hợp lệ khác vẫn được trả về trong `data`.'
+          - id: B
+            answer: 'GraphQL tự thử lại field đến khi có giá trị.'
+            explanation: 'Sai. Engine thực thi GraphQL mặc định không tự động retry resolver khi phát sinh exception.'
+          - id: C
+            answer: 'Field lỗi có thể thành `null`, kèm mục trong `errors`.'
+            explanation: 'Đúng. Theo cơ chế error handling của GraphQL, khi field nullable gặp lỗi, giá trị của nó trong `data` trở thành `null` và chi tiết lỗi (kèm `path`) được ghi vào mảng `errors`.'
+          - id: D
+            answer: 'Toàn bộ HTTP response bắt buộc trả về mã 500.'
+            explanation: 'Sai. Khi vẫn có kết quả `data` một phần (partial response) từ execution engine, GraphQL over HTTP thường trả về mã `200` với cả `data` và `errors` trong JSON.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Khi lấy danh sách order kèm customer, cách xử lý nào dễ gây N+1 truy vấn dữ liệu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lấy danh sách order rồi truy vấn customer cho từng order.'
+            explanation: 'Đúng. Nếu có N order và resolver `Order.customer` chạy 1 truy vấn riêng cho mỗi order, tổng số truy vấn sẽ là 1 (lấy orders) + N (lấy từng customer).'
+          - id: B
+            answer: 'Nạp customer liên quan bằng một truy vấn `IN`.'
+            explanation: 'Sai. Gom toàn bộ `customerId` để tải trong một truy vấn `WHERE id IN (...)` chỉ tốn thêm 1 truy vấn (tổng 2 truy vấn), giúp giải quyết bài toán N+1.'
+          - id: C
+            answer: 'Dùng một truy vấn JOIN để lấy order và customer.'
+            explanation: 'Sai. Một câu lệnh JOIN lấy cả order lẫn customer trong cùng 1 truy vấn duy nhất nên không phát sinh N+1.'
+          - id: D
+            answer: 'Lấy danh sách order rồi nạp customer theo một batch.'
+            explanation: 'Sai. Nạp theo batch (ví dụ qua DataLoader) gom các khóa lại thành một lần gọi dữ liệu chung thay vì N lần gọi rời rạc.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Trong GraphQL Java, DataLoader giúp hạn chế N+1 chủ yếu bằng cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chia một field thành nhiều resolver chạy song song.'
+            explanation: 'Sai. Chạy song song từng lời gọi riêng lẻ vẫn gửi N truy vấn xuống nguồn dữ liệu; vấn đề N+1 chỉ được giải quyết bằng việc gom nhiều khóa vào một lần nạp.'
+          - id: B
+            answer: 'Gộp các khóa cần nạp vào lời gọi xử lý theo batch.'
+            explanation: 'Đúng. DataLoader hoãn các lời gọi `load(key)` trong cùng pha thực thi, thu thập tập khóa rồi gọi hàm `BatchLoader` một lần duy nhất để lấy dữ liệu hàng loạt.'
+          - id: C
+            answer: 'Cache một response GraphQL chung cho mọi tài khoản.'
+            explanation: 'Sai. DataLoader cache theo khóa ở phạm vi từng request trong `DataLoaderRegistry`, không phải cache toàn bộ response GraphQL dùng chung cho mọi người dùng.'
+          - id: D
+            answer: 'Tự chạy lại query GraphQL khi field còn thiếu dữ liệu.'
+            explanation: 'Sai. DataLoader trả về `CompletableFuture` cho từng khóa và hoàn tất chúng sau khi batch hoàn thành, không chạy lại cả query.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Vì sao DataLoader cache thường gắn với từng request GraphQL?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Để duy trì kết nối WebSocket cho subscription.'
+            explanation: 'Sai. Kết nối WebSocket do lớp transport và reactive stream quản lý, không phải lý do DataLoader được tạo theo từng request.'
+          - id: B
+            answer: 'Để tái sử dụng toàn bộ cache qua nhiều tài khoản.'
+            explanation: 'Sai. Chia sẻ cache DataLoader giữa các request hoặc tài khoản khác nhau sẽ gây rò rỉ dữ liệu phân quyền và trả về dữ liệu cũ (stale data).'
+          - id: C
+            answer: 'Để thay thế chức năng phân quyền trong resolver.'
+            explanation: 'Sai. DataLoader chỉ tối ưu batching và deduplication trong một request, không đảm nhận kiểm tra quyền truy cập.'
+          - id: D
+            answer: 'Để nhóm khóa và cache dữ liệu riêng cho từng request.'
+            explanation: 'Đúng. Khởi tạo DataLoader theo từng request giúp gom khóa trong phạm vi truy vấn hiện tại, tránh lặp truy vấn cùng khóa mà vẫn đảm bảo dữ liệu tươi mới và cô lập giữa các request.'
+        correctAnswerId: D
+      - index: 7
+        question: '`MappedBatchLoader<K, V>` trong GraphQL Java thường trả về kết quả dạng nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Một `CompletionStage<Map<K, V>>` ánh xạ khóa tới giá trị nạp.'
+            explanation: 'Đúng. `MappedBatchLoader<K, V>` nhận tập hợp khóa `Set<K>` và trả về `CompletionStage<Map<K, V>>`, giúp tra cứu kết quả theo từng khóa mà không cần giữ đúng thứ tự đầu vào.'
+          - id: B
+            answer: 'Danh sách `V` bắt buộc cùng thứ tự các khóa `K` đầu vào.'
+            explanation: 'Sai. Kiểu trả về `CompletionStage<List<V>>` theo đúng thứ tự khóa là hợp đồng của `BatchLoader<K, V>`, không phải `MappedBatchLoader<K, V>`.'
+          - id: C
+            answer: 'Một `DataFetcher` mới sau mỗi lần dispatch.'
+            explanation: 'Sai. Batch loader trả về dữ liệu đã nạp bọc trong `CompletionStage`, không tạo ra các `DataFetcher` mới.'
+          - id: D
+            answer: 'Đối tượng resolver riêng cho từng scalar type.'
+            explanation: 'Sai. `MappedBatchLoader` dùng để nạp dữ liệu hàng loạt theo khóa `K`, không tạo resolver cho các kiểu scalar.'
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Spring for GraphQL và Subscription"
+    questions:
+      - index: 0
+        question: 'Trong Spring for GraphQL, `@QueryMapping` dùng để làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ánh xạ phương thức vào field của root `Query`.'
+            explanation: 'Đúng. `@QueryMapping` là viết tắt của `@SchemaMapping(typeName = "Query")`, gắn phương thức trong `@Controller` làm handler cho một field thuộc kiểu gốc `Query`.'
+          - id: B
+            answer: 'Khởi tạo DataLoader registry từ tên các field trong schema.'
+            explanation: 'Sai. Việc đăng ký batch loader với `DataLoaderRegistry` dùng `BatchLoaderRegistry` hoặc `@BatchMapping`, không phải `@QueryMapping`.'
+          - id: C
+            answer: 'Ánh xạ phương thức vào root `Subscription`.'
+            explanation: 'Sai. Handler cho các field của kiểu gốc `Subscription` được khai báo bằng `@SubscriptionMapping`.'
+          - id: D
+            answer: 'Ánh xạ field bên dưới object type bất kỳ.'
+            explanation: 'Sai. Để ánh xạ field cho một object type khác ngoài root `Query`/`Mutation`/`Subscription`, Spring for GraphQL dùng `@SchemaMapping` (kèm `typeName`).'
+        correctAnswerId: A
+      - index: 1
+        question: 'Trong Spring for GraphQL, `@SchemaMapping` dùng cho trường hợp nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ánh xạ scalar GraphQL sang một Java enum.'
+            explanation: 'Sai. Enum hoặc custom scalar được ánh xạ thông qua kiểu Java tương ứng và `RuntimeWiringConfigurer` (`Coercing`), không dùng `@SchemaMapping`.'
+          - id: B
+            answer: 'Ánh xạ root `Query` theo đường dẫn HTTP của REST.'
+            explanation: 'Sai. GraphQL dùng một endpoint chung cho các operation và ánh xạ theo tên type/field trong schema, không định tuyến theo URL path của REST.'
+          - id: C
+            answer: 'Ánh xạ GraphQL variable vào kết nối WebSocket.'
+            explanation: 'Sai. Biến trong operation được bind vào tham số phương thức bằng `@Argument`, không phải `@SchemaMapping`.'
+          - id: D
+            answer: 'Ánh xạ resolver vào field của một GraphQL object.'
+            explanation: 'Đúng. `@SchemaMapping` gắn một phương thức controller vào cặp `typeName` và `field` tương ứng trong schema (ví dụ `Order` và `customer`), đóng vai trò `DataFetcher` cho field đó.'
+        correctAnswerId: D
+      - index: 2
+        question: '`@BatchMapping` của Spring for GraphQL hỗ trợ cách xử lý nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cấu hình quyền truy cập cho các field trong schema.'
+            explanation: 'Sai. Phân quyền trên resolver trong Spring for GraphQL thường dùng Spring Security như `@PreAuthorize`, không phải `@BatchMapping`.'
+          - id: B
+            answer: 'Khởi tạo schema từ nhiều file `.graphqls`.'
+            explanation: 'Sai. Spring for GraphQL tự động quét và gộp các file schema trong `spring.graphql.schema.locations`, không liên quan đến `@BatchMapping`.'
+          - id: C
+            answer: 'Gộp việc lấy field cho nhiều source object.'
+            explanation: 'Đúng. `@BatchMapping` tự động đăng ký một batch loader ngầm, nhận vào danh sách nhiều object cha (`List<Order>`) và trả về `Map<Order, Customer>` (hoặc danh sách/Flux tương ứng) để tránh N+1.'
+          - id: D
+            answer: 'Định tuyến subscription qua nhiều kết nối.'
+            explanation: 'Sai. `@BatchMapping` dùng để tối ưu tải dữ liệu theo lô cho field của nhiều parent object, không dùng để định tuyến WebSocket subscription.'
+        correctAnswerId: C
+      - index: 3
+        question: '`@MutationMapping` trong Spring for GraphQL ánh xạ tới đâu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Argument của mutation trong header HTTP request.'
+            explanation: 'Sai. Các đối số của mutation được đọc từ GraphQL operation/variables thông qua `@Argument`, không lấy từ HTTP header bằng `@MutationMapping`.'
+          - id: B
+            answer: 'Resolver cho field của root `Query` trong schema.'
+            explanation: 'Sai. Field thuộc root `Query` được ánh xạ bằng `@QueryMapping`, không phải `@MutationMapping`.'
+          - id: C
+            answer: 'Publisher sự kiện cho field root `Subscription`.'
+            explanation: 'Sai. Field của root `Subscription` sử dụng `@SubscriptionMapping`.'
+          - id: D
+            answer: 'Phương thức xử lý field của root `Mutation`.'
+            explanation: 'Đúng. `@MutationMapping` là annotation chuyên biệt của `@SchemaMapping(typeName = "Mutation")`, liên kết phương thức Java với một field tạo/cập nhật/xóa dữ liệu trên kiểu gốc `Mutation`.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Phương thức Spring `@SubscriptionMapping` thường trả về gì để phát các bản cập nhật?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Một `Optional` được đọc lặp lại từng chu kỳ.'
+            explanation: 'Sai. `Optional` chỉ biểu diễn giá trị đơn có thể rỗng, không phải Reactive Streams `Publisher` để phát liên tục nhiều sự kiện.'
+          - id: B
+            answer: 'Luồng dữ liệu như `Flux` phát nhiều sự kiện.'
+            explanation: 'Đúng. Spring for GraphQL yêu cầu `@SubscriptionMapping` trả về một `Publisher<T>` (thường là Reactor `Flux<T>`) để đẩy từng bản ghi cập nhật tới client khi có sự kiện mới.'
+          - id: C
+            answer: '`DataLoader` dùng chung cho mọi subscription.'
+            explanation: 'Sai. `DataLoader` dùng để gom batch khi truy vấn field phụ thuộc, không phải kiểu dữ liệu trả về để phát sự kiện của subscription.'
+          - id: D
+            answer: 'Danh sách cố định trước khi client subscribe.'
+            explanation: 'Sai. Một `List` cố định không thể phát bất đồng bộ các sự kiện phát sinh theo thời gian thực sau khi client đã kết nối.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Điểm khác nhau chính giữa GraphQL subscription và query thông thường là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Subscription chỉ nhận sự kiện từ mutation của client.'
+            explanation: 'Sai. Sự kiện phát qua subscription có thể xuất phát từ bất kỳ nguồn nào phía server như message broker, timer hoặc hệ thống bên ngoài, không nhất thiết chỉ từ mutation.'
+          - id: B
+            answer: 'Subscription có thể phát nhiều kết quả khi sự kiện tới.'
+            explanation: 'Đúng. Khác với `query` thực thi một lần rồi trả về một response duy nhất, `subscription` duy trì kết nối (như WebSocket hoặc SSE) để đẩy nhiều payload kết quả liên tiếp mỗi khi có sự kiện.'
+          - id: C
+            answer: 'Subscription chỉ có một response sau khi stream kết thúc.'
+            explanation: 'Sai. Client nhận từng kết quả ngay khi stream phát sự kiện, không phải đợi đến lúc stream đóng lại mới nhận một response gộp.'
+          - id: D
+            answer: 'Subscription yêu cầu client gửi lại query theo mỗi giây.'
+            explanation: 'Sai. Gửi lại query định kỳ là cơ chế polling; subscription dùng mô hình push từ server qua một kết nối dài hạn đã thiết lập ban đầu.'
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Phân trang, Phân quyền, Giới hạn truy vấn và Kiểm thử"
+    questions:
+      - index: 0
+        question: 'Để phân trang cursor ổn định khi dữ liệu thay đổi, cách nào phù hợp nhất?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Luôn tải hết dữ liệu rồi chia trang tại client.'
+            explanation: 'Sai. Tải toàn bộ tập dữ liệu lớn gây tốn băng thông, bộ nhớ và chậm phản hồi khi số lượng bản ghi tăng cao.'
+          - id: B
+            answer: 'Dùng offset để bỏ qua số hàng đã tải trước.'
+            explanation: 'Sai. Phân trang bằng `offset` dễ bị trùng lặp hoặc bỏ sót bản ghi nếu có dòng mới được chèn hoặc xóa ở các trang trước đó.'
+          - id: C
+            answer: 'Dùng cursor gắn với vị trí và thứ tự sắp xếp ổn định.'
+            explanation: 'Đúng. Cursor mã hóa giá trị khóa sắp xếp duy nhất và thứ tự `ORDER BY` xác định (ví dụ `(createdAt, id)`), nên dù dữ liệu phía trước thay đổi thì trang kế tiếp vẫn bắt đầu chính xác sau phần tử mốc.'
+          - id: D
+            answer: 'Dùng số lượng field để tính vị trí trang tiếp.'
+            explanation: 'Sai. Số lượng field trong selection set chỉ xác định các thuộc tính cần trả về, không liên quan đến vị trí bản ghi trong tập kết quả.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Trong phân trang GraphQL theo kiểu Connection, `pageInfo` cung cấp gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Danh sách `edges` gồm node và cursor của từng cạnh.'
+            explanation: 'Sai. Danh sách `edges` là một field nằm trực tiếp trên kiểu `Connection` (ngang cấp với `pageInfo`), không nằm bên trong `pageInfo`.'
+          - id: B
+            answer: '`totalCount` của toàn bộ tập kết quả trong connection.'
+            explanation: 'Sai. Nếu có dùng `totalCount`, field này thường được đặt ở cấp `Connection` (tùy chọn mở rộng), không thuộc các trường chuẩn bắt buộc của `PageInfo`.'
+          - id: C
+            answer: '`hasNextPage` cùng cursor để tiếp tục phân trang.'
+            explanation: 'Đúng. Theo đặc tả Relay Connection, `pageInfo` (`PageInfo`) chứa các siêu dữ liệu điều hướng trang như `hasNextPage`, `hasPreviousPage`, `startCursor` và `endCursor`.'
+          - id: D
+            answer: 'Các argument `first`, `after` đã truyền khi gọi field.'
+            explanation: 'Sai. `first` và `after` là các tham số đầu vào client gửi lên trên field connection, không phải thông tin trả về trong `pageInfo`.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Với field GraphQL chứa dữ liệu nhạy cảm, biện pháp phân quyền nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kiểm tra token rồi cấp quyền truy cập mọi field.'
+            explanation: 'Sai. Chỉ xác thực (authentication) người dùng mà không kiểm tra phân quyền (authorization) chi tiết sẽ để lộ field nhạy cảm cho người dùng đã đăng nhập nhưng không đủ quyền.'
+          - id: B
+            answer: 'Ẩn field khỏi tài liệu API cho người không có quyền.'
+            explanation: 'Sai. Ẩn khỏi tài liệu hay schema introspection chỉ che giấu thông tin bề mặt; nếu server không chặn lúc thực thi, client vẫn có thể gọi trực tiếp tên field đó.'
+          - id: C
+            answer: 'Cho phép client dùng alias để lọc field khi truy vấn.'
+            explanation: 'Sai. Alias chỉ dùng để đổi tên key trong JSON trả về phía client, hoàn toàn không có chức năng bảo mật hay kiểm soát quyền truy cập.'
+          - id: D
+            answer: 'Kiểm tra quyền khi thực thi resolver của field đó.'
+            explanation: 'Đúng. Đặt kiểm tra quyền ngay tại tầng resolver/service của field nhạy cảm (ví dụ qua Spring Security method security hoặc `DataFetchingEnvironment`) đảm bảo mọi đường dẫn truy vấn tới field đều được bảo vệ.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Để hạn chế truy vấn GraphQL phức tạp gây quá tải, nên áp dụng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đánh giá độ sâu và chi phí truy vấn rồi đặt ngưỡng.'
+            explanation: 'Đúng. Phân tích AST của query trước khi thực thi (như `MaxQueryDepthInstrumentation` và `MaxQueryComplexityInstrumentation` trong GraphQL Java) giúp từ chối sớm các truy vấn lồng nhau quá sâu hoặc có trọng số chi phí vượt ngưỡng.'
+          - id: B
+            answer: 'Bật cache response chung cho mọi operation của user.'
+            explanation: 'Sai. Việc bật cache chung không chặn được một truy vấn mới có độ sâu/chi phí cực lớn đánh sập server ngay lần chạy đầu, đồng thời dễ gây sai lệch dữ liệu giữa các user.'
+          - id: C
+            answer: 'Giới hạn số HTTP request mỗi giây mà bỏ qua độ sâu.'
+            explanation: 'Sai. Rate limiting theo số HTTP request không ngăn được kẻ tấn công gửi một request duy nhất nhưng chứa câu query lồng sâu hàng chục cấp gây bùng nổ dữ liệu.'
+          - id: D
+            answer: 'Giới hạn số field ở root và bỏ qua field lồng nhau.'
+            explanation: 'Sai. Chỉ chặn ở root field là không đủ vì chi phí thực tế thường bùng nổ theo cấp số nhân ở các danh sách lồng nhau bên trong selection set.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Server nên xử lý đối số `first` của phân trang Connection như thế nào để giới hạn tải?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giới hạn `first` bằng số field trong truy vấn.'
+            explanation: 'Sai. Số lượng thuộc tính được chọn trên một node không phản ánh giới hạn số bản ghi hợp lý của trang dữ liệu.'
+          - id: B
+            answer: 'Giới hạn `first` tối đa theo cấu hình server.'
+            explanation: 'Đúng. Server cần kiểm tra và kẹp (clamp) hoặc từ chối khi `first` âm hoặc vượt quá mức tối đa cho phép (ví dụ `maxPageSize`), tránh việc client yêu cầu `first: 1000000` gây quá tải bộ nhớ và CSDL.'
+          - id: C
+            answer: 'Cho phép `first` tùy ý nếu user đăng nhập.'
+            explanation: 'Sai. Người dùng đã đăng nhập vẫn có thể gửi nhầm hoặc cố ý truyền `first` quá lớn gây suy giảm hiệu năng toàn hệ thống.'
+          - id: D
+            answer: 'Cho phép `first` vô hạn vì đã dùng cursor.'
+            explanation: 'Sai. Cursor giúp định vị điểm bắt đầu trang ổn định chứ không giới hạn kích thước trang; nếu `first` không bị giới hạn thì truy vấn vẫn đọc lượng lớn bản ghi cùng lúc.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Bài kiểm thử nào phát hiện hiệu quả tình trạng N+1 trong GraphQL API?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đếm truy vấn dữ liệu khi tăng số object cha.'
+            explanation: 'Đúng. Khi tăng số lượng object cha (ví dụ từ 5 lên 20), nếu số câu truy vấn CSDL hoặc lời gọi batch tăng tuyến tính theo số cha thay vì giữ nguyên hằng số, bài kiểm thử đã chứng minh có lỗi N+1.'
+          - id: B
+            answer: 'Chỉ kiểm tra HTTP status của một query đơn.'
+            explanation: 'Sai. Một API mắc lỗi N+1 vẫn trả về HTTP `200` và dữ liệu đúng về mặt chức năng, nên chỉ kiểm tra status không thể phát hiện bất thường số lượng truy vấn.'
+          - id: C
+            answer: 'Đếm số biến được khai báo trong GraphQL query.'
+            explanation: 'Sai. Số lượng biến đầu vào trong query không phản ánh số lần thực thi resolver hay số truy vấn phát sinh xuống cơ sở dữ liệu.'
+          - id: D
+            answer: 'Chỉ so kích thước schema trước và sau khi chạy.'
+            explanation: 'Sai. N+1 là vấn đề hiệu năng ở thời điểm thực thi dữ liệu (runtime), không làm thay đổi kích thước hay cấu trúc schema.'
+        correctAnswerId: A

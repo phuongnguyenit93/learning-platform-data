@@ -1,0 +1,586 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc RSocket, Mô hình tương tác và Frame giao thức"
+    questions:
+      - index: 0
+        question: 'Khả năng nào của RSocket phù hợp với trao đổi bất đồng bộ qua một kết nối lâu dài?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mọi phản hồi đều phải là một HTTP response JSON.'
+            explanation: 'Sai. RSocket là giao thức nhị phân định hướng frame độc lập với HTTP và hỗ trợ định dạng payload tùy ý như JSON, Protobuf hoặc nhị phân thuần.'
+          - id: B
+            answer: 'Nhiều luồng trao đổi hai chiều chia sẻ một kết nối.'
+            explanation: 'Đúng. RSocket thực hiện multiplexing nhiều interaction logic (kể cả khi server chủ động gọi lại client) trên cùng một kết nối transport duy trì lâu dài.'
+          - id: C
+            answer: 'Mọi request đều phải đi qua một message broker.'
+            explanation: 'Sai. RSocket hỗ trợ giao tiếp điểm-điểm trực tiếp giữa hai peer (client-server ngang hàng) mà không bắt buộc phải có message broker trung gian.'
+          - id: D
+            answer: 'Nhiều request phải mở một kết nối HTTP riêng.'
+            explanation: 'Sai. Thay vì mở kết nối mới cho từng request, RSocket tái sử dụng một kết nối TCP hoặc WebSocket duy nhất cho nhiều stream song song.'
+        correctAnswerId: B
+      - index: 1
+        question: 'RSocket có thể truyền các frame của giao thức qua cặp transport nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Qua HTTP REST truyền thống hoặc qua gRPC unary.'
+            explanation: 'Sai. HTTP REST và gRPC là các giao thức tầng ứng dụng/RPC khác chứ không phải lớp transport chuẩn để đóng gói frame RSocket.'
+          - id: B
+            answer: 'Qua AMQP queue hoặc qua MQTT topic của broker.'
+            explanation: 'Sai. AMQP và MQTT là các giao thức nhắn tin dựa trên broker, không phải transport chuẩn bên dưới RSocket.'
+          - id: C
+            answer: 'Qua UDP datagram hoặc qua HTTP long polling.'
+            explanation: 'Sai. RSocket yêu cầu kênh truyền song công tin cậy theo thứ tự như TCP, WebSocket hoặc Aeron, không chạy trên HTTP long polling hay UDP thô.'
+          - id: D
+            answer: 'Qua kết nối TCP hoặc WebSocket giữa hai phía.'
+            explanation: 'Đúng. Trong hệ sinh thái Java và Spring Boot, RSocket chạy trực tiếp qua TCP (hiệu năng cao) hoặc WebSocket (thân thiện với trình duyệt và proxy web).'
+        correctAnswerId: D
+      - index: 2
+        question: 'Mô hình RSocket `request-response` tương ứng với kiểu trao đổi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Hai phía cùng gửi các luồng dữ liệu độc lập.'
+            explanation: 'Sai. Gửi và nhận đồng thời các luồng nhiều phần tử ở cả hai chiều là mô hình `request-channel`.'
+          - id: B
+            answer: 'Một yêu cầu nhận một kết quả hoặc tín hiệu lỗi.'
+            explanation: 'Đúng. `request-response` (khung `REQUEST_RESPONSE`) gửi đi một payload yêu cầu duy nhất và nhận về tối đa một payload phản hồi hoàn chỉnh hoặc một frame `ERROR`.'
+          - id: C
+            answer: 'Một yêu cầu nhận nhiều phần tử trên luồng trả về.'
+            explanation: 'Sai. Một request nhận nhiều phần tử phản hồi thuộc về mô hình `request-stream`.'
+          - id: D
+            answer: 'Một yêu cầu được gửi mà không cần kết quả trả về.'
+            explanation: 'Sai. Gửi đi mà không đợi phản hồi ứng dụng là mô hình `fire-and-forget`.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Trong RSocket, `fire-and-forget` diễn tả yêu cầu nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Bên gửi luôn chờ một payload phản hồi từ server.'
+            explanation: 'Sai. Nếu cần chờ một payload phản hồi ứng dụng, giao thức sử dụng `request-response` chứ không phải `fire-and-forget`.'
+          - id: B
+            answer: 'Bên gửi không yêu cầu phản hồi ứng dụng cho request.'
+            explanation: 'Đúng. `fire-and-forget` (khung `REQUEST_FNF`) gửi một thông điệp một chiều tới peer mà không mở luồng nhận response hay lỗi ứng dụng trả về.'
+          - id: C
+            answer: 'Bên gửi luôn nhận luồng nhiều payload từ server.'
+            explanation: 'Sai. Nhận luồng nhiều payload từ server là đặc điểm của `request-stream`.'
+          - id: D
+            answer: 'Bên gửi mở đồng thời luồng input và output.'
+            explanation: 'Sai. Mở đồng thời luồng dữ liệu hai chiều là đặc trưng của `request-channel`.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Với RSocket `request-stream`, kết quả trả về có dạng nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Một request khởi tạo luồng payload từ client.'
+            explanation: 'Sai. Trong `request-stream`, client chỉ gửi một payload yêu cầu ban đầu; nếu cả client cũng đẩy cả một luồng dữ liệu lên thì đó là `request-channel`.'
+          - id: B
+            answer: 'Một request nhận đúng một payload kết quả.'
+            explanation: 'Sai. Trả về duy nhất một kết quả ứng dụng là mô hình `request-response`.'
+          - id: C
+            answer: 'Không có response payload theo loại interaction.'
+            explanation: 'Sai. Không có response payload là đặc trưng của `fire-and-forget`.'
+          - id: D
+            answer: 'Một request có thể nhận nhiều payload từ peer.'
+            explanation: 'Đúng. Khi client gửi khung `REQUEST_STREAM` kèm số lượng phần tử yêu cầu ban đầu (`initialRequestN`), bên nhận có thể đẩy về một luồng gồm 0, 1 hoặc nhiều payload theo backpressure.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Điểm khác biệt chính của RSocket `request-channel` so với `request-stream` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Channel hỗ trợ luồng dữ liệu ở cả hai chiều.'
+            explanation: 'Đúng. Trong khi `request-stream` chỉ có một request đơn để nhận về một stream response, `request-channel` cho phép cả hai phía đồng thời phát và điều tiết hai luồng dữ liệu qua lại.'
+          - id: B
+            answer: 'Chỉ channel hỗ trợ truyền qua kết nối TCP.'
+            explanation: 'Sai. Tất cả bốn mô hình tương tác của RSocket đều hoạt động bình thường trên cả TCP và WebSocket.'
+          - id: C
+            answer: 'Stream bắt buộc gửi dữ liệu qua một queue.'
+            explanation: 'Sai. `request-stream` truyền frame trực tiếp trên RSocket connection giữa hai peer, không bắt buộc qua queue trung gian.'
+          - id: D
+            answer: 'Channel chỉ phản hồi đúng một message duy nhất.'
+            explanation: 'Sai. `request-channel` trao đổi một luồng nhiều message theo cả hai hướng, không bị giới hạn ở một message đơn.'
+        correctAnswerId: A
+      - index: 6
+        question: 'RSocket phân biệt nhiều interaction chạy chung một kết nối bằng thông tin nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tên queue được ánh xạ cho từng interaction.'
+            explanation: 'Sai. Giao thức RSocket hoạt động trên mô hình stream frame chứ không định danh interaction bằng tên queue.'
+          - id: B
+            answer: 'Địa chỉ IP nguồn được đổi ở mỗi lần gửi.'
+            explanation: 'Sai. Toàn bộ interaction dùng chung một kết nối transport hiện có với cùng cặp IP và cổng.'
+          - id: C
+            answer: 'HTTP path được gắn vào từng response frame.'
+            explanation: 'Sai. Frame của RSocket không mang HTTP path; route metadata nếu có chỉ cần gửi ở frame khởi tạo stream.'
+          - id: D
+            answer: 'Stream ID trong frame của các luồng tương ứng.'
+            explanation: 'Đúng. Header mỗi frame RSocket chứa một `Stream ID` 31-bit (stream ID `0` dành cho cấp connection như `SETUP`/`KEEPALIVE`, số lẻ do client khởi tạo và số chẵn do server khởi tạo) để tách biệt các luồng song song.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Trong RSocket, frame `SETUP` dùng để truyền thông tin nào khi khởi tạo kết nối?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Số lần retry của mọi request trong ứng dụng.'
+            explanation: 'Sai. Chính sách retry của từng lời gọi thuộc tầng logic ứng dụng chứ không nằm trong frame `SETUP` của giao thức RSocket.'
+          - id: B
+            answer: 'Các MIME type cho dữ liệu và metadata payload.'
+            explanation: 'Đúng. Frame `SETUP` gửi ngay khi mở kết nối để khai báo phiên bản giao thức, chu kỳ keepalive, data MIME type, metadata MIME type và tùy chọn payload/token thiết lập ban đầu.'
+          - id: C
+            answer: 'Toàn bộ message sẽ truyền trong suốt phiên.'
+            explanation: 'Sai. Các message nghiệp vụ được gửi sau khi thiết lập kết nối trong các stream riêng lẻ, không đóng gói sẵn hết trong `SETUP`.'
+          - id: D
+            answer: 'Danh sách tất cả route mà server sẽ thực thi.'
+            explanation: 'Sai. Server không quảng bá toàn bộ danh sách route qua frame `SETUP` của client.'
+        correctAnswerId: B
+      - index: 8
+        question: 'Trong một luồng trả dữ liệu RSocket, `REQUEST_N` giúp thực hiện điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thông báo số phần tử bổ sung mà bên nhận sẵn sàng nhận.'
+            explanation: 'Đúng. `REQUEST_N` truyền tín hiệu nhu cầu Reactive Streams qua mạng, cấp thêm credit `n` phần tử cho peer biết được phép gửi tối đa bao nhiêu `PAYLOAD` tiếp theo.'
+          - id: B
+            answer: 'Yêu cầu peer tạo lại kết nối TCP vừa bị lỗi.'
+            explanation: 'Sai. Khôi phục kết nối bị đứt dùng frame `RESUME` chứ không phải `REQUEST_N`.'
+          - id: C
+            answer: 'Chỉ định số lần gửi lại các payload đã bị lỗi.'
+            explanation: 'Sai. Giá trị `n` trong `REQUEST_N` là số lượng phần tử tiếp theo được phép phát, không phải số lần retry.'
+          - id: D
+            answer: 'Yêu cầu peer hủy mọi stream thuộc một connection.'
+            explanation: 'Sai. Để dừng một stream đang nhận dữ liệu, peer gửi frame `CANCEL` trên đúng `Stream ID` đó.'
+        correctAnswerId: A
+      - index: 9
+        question: 'Khi client không còn cần dữ liệu của stream RSocket, hành động giao thức nào thích hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gửi `RESUME` để bỏ qua mọi payload còn lại.'
+            explanation: 'Sai. `RESUME` dùng khi nối lại một kết nối bị rớt mạng để tiếp tục các stream còn dở, không dùng để hủy stream.'
+          - id: B
+            answer: 'Gửi `SETUP` mới trên cùng stream đang chạy.'
+            explanation: 'Sai. `SETUP` chỉ được phép gửi một lần ở đầu kết nối trên Stream ID 0.'
+          - id: C
+            answer: 'Gửi `REQUEST_N` với giá trị âm để thoát.'
+            explanation: 'Sai. Đặc tả RSocket yêu cầu `REQUEST_N` phải mang số nguyên dương `>= 1`; muốn dừng stream phải gửi `CANCEL`.'
+          - id: D
+            answer: 'Gửi tín hiệu `CANCEL` cho stream cần dừng.'
+            explanation: 'Đúng. Gửi frame `CANCEL` trên Stream ID tương ứng báo hiệu cho bên phát dừng ngay việc tạo và gửi thêm payload, đồng thời giải phóng tài nguyên của luồng đó.'
+        correctAnswerId: D
+      - index: 10
+        question: 'Frame RSocket `KEEPALIVE` thường được dùng nhằm mục đích gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Xác thực quyền truy cập của từng route đang chạy.'
+            explanation: 'Sai. Thông tin xác thực được gửi trong metadata khi `SETUP` hoặc trên từng request, không dùng `KEEPALIVE` để kiểm tra quyền từng route.'
+          - id: B
+            answer: 'Thăm dò khả năng sống của kết nối với peer.'
+            explanation: 'Đúng. Frame `KEEPALIVE` trên Stream ID 0 được gửi định kỳ (có thể bật cờ yêu cầu peer phản hồi và kèm `lastReceivedPosition` cho resume) để phát hiện kết nối chết hoặc bị ngắt âm thầm.'
+          - id: C
+            answer: 'Giới hạn số phần tử gửi trong request-channel.'
+            explanation: 'Sai. Việc điều tiết số phần tử trong `request-channel` được thực hiện bằng khung `REQUEST_N`.'
+          - id: D
+            answer: 'Cam kết tất cả message đã được xử lý nghiệp vụ.'
+            explanation: 'Sai. `KEEPALIVE` chỉ kiểm tra trạng thái sống ở tầng kết nối giao thức, không xác nhận hoàn tất nghiệp vụ ứng dụng.'
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Metadata, Reactor và Triển khai Spring Boot RSocket"
+    questions:
+      - index: 0
+        question: 'Vai trò của metadata so với data trong một RSocket payload là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Metadata mang ngữ cảnh; data mang nội dung ứng dụng.'
+            explanation: 'Đúng. RSocket tách biệt rõ ràng `metadata` (chứa routing, auth token, tracing context) với `data` (body nghiệp vụ của yêu cầu hoặc phản hồi), giúp trung gian đọc ngữ cảnh mà không cần giải mã body.'
+          - id: B
+            answer: 'Metadata lưu trạng thái TCP; data lưu thông tin stream ID.'
+            explanation: 'Sai. `Stream ID` nằm trong frame header cố định của RSocket, còn trạng thái TCP thuộc tầng hệ điều hành/socket.'
+          - id: C
+            answer: 'Metadata luôn chứa body, còn data là transport header.'
+            explanation: 'Sai. Vai trò bị đảo ngược: `data` mới là phần chứa nội dung payload ứng dụng còn `metadata` đóng vai trò siêu dữ liệu đi kèm.'
+          - id: D
+            answer: 'Metadata chỉ có ở frame lỗi; data chỉ có ở frame SETUP.'
+            explanation: 'Sai. Cả `metadata` và `data` đều có thể xuất hiện linh hoạt trong `SETUP` lẫn các frame `REQUEST_*` và `PAYLOAD`.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Vì sao ứng dụng RSocket có thể dùng composite metadata?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Để chuyển message từ TCP sang giao thức AMQP.'
+            explanation: 'Sai. Composite metadata (`message/x.rsocket.composite-metadata.v0`) là chuẩn đóng gói nhiều metadata trong RSocket, không liên quan tới việc đổi sang AMQP.'
+          - id: B
+            answer: 'Để đóng gói nhiều kết nối TCP vào một kết nối mới.'
+            explanation: 'Sai. Ghép nhiều kết nối hay stream trên một kênh truyền là multiplexing của frame RSocket, không phải chức năng của composite metadata.'
+          - id: C
+            answer: 'Để gắn nhiều mục metadata có MIME type riêng biệt.'
+            explanation: 'Đúng. Composite metadata cho phép một payload mang đồng thời nhiều phần metadata độc lập (ví dụ routing, authentication bearer token, trace ID), mỗi phần có MIME type và độ dài riêng.'
+          - id: D
+            answer: 'Để thay mọi luồng data bằng metadata mặc định.'
+            explanation: 'Sai. Composite metadata chỉ chứa phần siêu dữ liệu của payload, vẫn đi song song với phần `data` nghiệp vụ.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Khi Spring RSocket sử dụng route, thông tin định tuyến thường nằm ở đâu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trong tên host được cấu hình của server.'
+            explanation: 'Sai. Tên host xác định địa chỉ máy chủ đích ở tầng mạng, không phân biệt các route handler như `orders.get` hay `prices.stream`.'
+          - id: B
+            answer: 'Trong TLS certificate của kết nối client.'
+            explanation: 'Sai. Chứng chỉ TLS phục vụ mã hóa và xác thực danh tính kết nối, không chứa tên route của từng request.'
+          - id: C
+            answer: 'Trong HTTP status code của gói dữ liệu RSocket.'
+            explanation: 'Sai. RSocket không sử dụng HTTP status code trong từng frame dữ liệu.'
+          - id: D
+            answer: 'Trong routing metadata đi kèm request payload.'
+            explanation: 'Đúng. Spring RSocket sử dụng RSocket Routing Extension (`message/x.rsocket.routing.v0`) trong phần metadata của frame request để ánh xạ tới `@MessageMapping` trên server.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Trong Reactor, `Mono<T>` biểu diễn kết quả có đặc điểm nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Luôn có nhiều phần tử đến liên tục theo thời gian.'
+            explanation: 'Sai. Luồng phát từ 0 đến N phần tử theo thời gian được biểu diễn bởi `Flux<T>`, không phải `Mono<T>`.'
+          - id: B
+            answer: 'Bắt buộc chứa đúng một phần tử không bao giờ lỗi.'
+            explanation: 'Sai. `Mono<T>` có thể hoàn tất rỗng (`Mono.empty()`) hoặc phát tín hiệu lỗi (`onError`) chứ không bắt buộc luôn có đúng một phần tử.'
+          - id: C
+            answer: 'Có tối đa một phần tử hoặc tín hiệu kết thúc.'
+            explanation: 'Đúng. `Mono<T>` là một Reactive Streams `Publisher` phát `0` hoặc `1` phần tử (`onNext`), sau đó kết thúc bằng `onComplete` hoặc `onError`.'
+          - id: D
+            answer: 'Chỉ biểu diễn stream hai chiều qua WebSocket.'
+            explanation: 'Sai. `Mono<T>` là kiểu bất đồng bộ tổng quát trong Project Reactor cho 0..1 kết quả, độc lập với loại transport.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Trong Reactor, `Flux<T>` phù hợp để mô hình hóa điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kết quả đồng bộ chỉ có một giá trị Java.'
+            explanation: 'Sai. Một giá trị đồng bộ đơn lẻ không cần luồng phản ứng `Flux<T>`; bất đồng bộ 0..1 dùng `Mono<T>`.'
+          - id: B
+            answer: 'Thông tin metadata không chứa payload nào.'
+            explanation: 'Sai. `Flux<T>` mô hình hóa chuỗi các phần tử dữ liệu `T`, không phải cấu trúc chuyên chứa metadata.'
+          - id: C
+            answer: 'Luồng có thể phát nhiều phần tử theo thời gian.'
+            explanation: 'Đúng. `Flux<T>` biểu diễn luồng phản ứng 0..N phần tử hỗ trợ backpressure, rất phù hợp cho `request-stream` và các luồng vào/ra của `request-channel`.'
+          - id: D
+            answer: 'Một phần tử duy nhất rồi kết thúc request.'
+            explanation: 'Sai. Mô hình hóa tối đa một phần tử rồi kết thúc là vai trò của `Mono<T>`.'
+        correctAnswerId: C
+      - index: 5
+        question: 'Annotation nào trong Spring RSocket thường ánh xạ route đến handler?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@MessageMapping` để gắn route với phương thức.'
+            explanation: 'Đúng. Trong controller Spring RSocket, `@MessageMapping("orders.get")` ánh xạ tên route từ routing metadata vào phương thức xử lý tương ứng (và hỗ trợ cả `@ConnectMapping` cho `SETUP`).'
+          - id: B
+            answer: '`@Scheduled` để nhận payload từ RSocket peer.'
+            explanation: 'Sai. `@Scheduled` dùng để chạy tác vụ định kỳ theo lịch trong Spring, không ánh xạ RSocket route.'
+          - id: C
+            answer: '`@GetMapping` để ánh xạ RSocket stream ID.'
+            explanation: 'Sai. `@GetMapping` dành cho HTTP GET endpoint trong Spring MVC/WebFlux, không dùng cho route RSocket.'
+          - id: D
+            answer: '`@Entity` để ánh xạ channel vào database.'
+            explanation: 'Sai. `@Entity` là annotation của JPA để ánh xạ lớp Java với bảng cơ sở dữ liệu.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Để chọn route đến handler RSocket khi dùng Spring, client thường gọi gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`RSocketRequester.path("orders.get")`.'
+            explanation: 'Sai. `RSocketRequester` không có phương thức `.path(...)` để đặt route metadata.'
+          - id: B
+            answer: '`RSocketRequester.headers("orders.get")`.'
+            explanation: 'Sai. RSocket không dùng khái niệm `.headers(...)` theo kiểu HTTP để chỉ định route.'
+          - id: C
+            answer: '`RSocketRequester.route("orders.get")`.'
+            explanation: 'Đúng. Gọi `requester.route("orders.get")` tạo `RequestSpec` đã gắn routing metadata `"orders.get"` trước khi truyền `.data(...)` và chọn kiểu tương tác.'
+          - id: D
+            answer: '`RSocketRequester.queue("orders.get")`.'
+            explanation: 'Sai. Không có phương thức `.queue(...)` trên API `RSocketRequester`.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Khi một Spring RSocket route trả về một giá trị đơn, client chọn phương thức nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chọn `.send()` để nhận object trả về từ server.'
+            explanation: 'Sai. `.send()` thực thi mô hình `fire-and-forget` và trả về `Mono<Void>`, không giải mã đối tượng kết quả nào từ server.'
+          - id: B
+            answer: 'Chọn `.metadata()` để nhận object dữ liệu.'
+            explanation: 'Sai. `.metadata(...)` dùng để đính kèm metadata cho request gửi đi chứ không phải phương thức đọc response đơn.'
+          - id: C
+            answer: 'Chọn `.retrieveFlux(...)` cho một kết quả đơn.'
+            explanation: 'Sai. `.retrieveFlux(Class)` kích hoạt interaction `request-stream` (hoặc nhận luồng ra của `request-channel`), không phải `request-response`.'
+          - id: D
+            answer: 'Chọn `.retrieveMono(...)` cho kết quả một phần tử.'
+            explanation: 'Đúng. Gọi `.retrieveMono(ResponseType.class)` gửi yêu cầu `request-response` và trả về `Mono<ResponseType>` giải mã phần tử phản hồi duy nhất.'
+        correctAnswerId: D
+      - index: 8
+        question: 'Client Spring RSocket cần nhận nhiều item từ route `prices.stream`. Cách nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `.send()` để lấy danh sách các item trả về.'
+            explanation: 'Sai. `.send()` chỉ gửi `fire-and-forget` và trả về `Mono<Void>`, không nhận dữ liệu trả về.'
+          - id: B
+            answer: 'Dùng `.retrieveMono()` rồi yêu cầu stream liên tục.'
+            explanation: 'Sai. `.retrieveMono()` chỉ mong đợi tối đa một phần tử theo mô hình `request-response`.'
+          - id: C
+            answer: 'Dùng `.retrieveFlux(...)` để nhận luồng các item.'
+            explanation: 'Đúng. Gọi `.route("prices.stream").retrieveFlux(Price.class)` kích hoạt `request-stream`, trả về `Flux<Price>` để nhận từng phần tử liên tiếp có hỗ trợ backpressure.'
+          - id: D
+            answer: 'Dùng `.connectTcp()` sau mỗi item được gửi.'
+            explanation: 'Sai. Không cần mở lại kết nối TCP cho mỗi phần tử; tất cả item đi qua cùng một stream trên kết nối đã thiết lập.'
+        correctAnswerId: C
+      - index: 9
+        question: 'Với Spring `RSocketRequester`, thao tác nào hợp với fire-and-forget?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi `.route(...)` mà không phát dữ liệu nào.'
+            explanation: 'Sai. Gọi `.route(...)` mới chỉ tạo `RequestSpec`; request chỉ thực sự được gửi đi khi subscribe vào `Mono<Void>` trả về từ `.send()`.'
+          - id: B
+            answer: 'Gọi `.send()` để gửi request không lấy response.'
+            explanation: 'Đúng. Sau `.route(...)` và `.data(...)`, gọi `.send()` thực hiện `fire-and-forget` và trả về `Mono<Void>` hoàn tất khi frame được gửi đi.'
+          - id: C
+            answer: 'Gọi `.retrieveFlux(...)` để chờ phản hồi liên tục.'
+            explanation: 'Sai. `.retrieveFlux(...)` dùng cho `request-stream` hoặc `request-channel` có nhận luồng phản hồi.'
+          - id: D
+            answer: 'Gọi `.retrieveMono(...)` để chờ một phản hồi.'
+            explanation: 'Sai. `.retrieveMono(...)` dùng cho `request-response` khi cần nhận giá trị phản hồi.'
+        correctAnswerId: B
+      - index: 10
+        question: 'Khi client muốn gửi một Flux và nhận một Flux trong RSocket, interaction nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`fire-and-forget` không có phản hồi ứng dụng.'
+            explanation: 'Sai. `fire-and-forget` chỉ gửi một payload đơn và không nhận lại phản hồi nào.'
+          - id: B
+            answer: '`request-channel` với luồng vào và luồng ra.'
+            explanation: 'Đúng. Khi truyền một `Flux` vào `.data(inputFlux)` và gọi `.retrieveFlux(...)`, RSocket mở `request-channel` cho phép stream dữ liệu đồng thời theo cả hai chiều.'
+          - id: C
+            answer: '`request-response` với một payload request duy nhất.'
+            explanation: 'Sai. `request-response` chỉ truyền một payload đầu vào và nhận lại tối đa một payload đầu ra.'
+          - id: D
+            answer: '`request-stream` chỉ có một payload đầu vào.'
+            explanation: 'Sai. `request-stream` nhận lại một `Flux` từ server nhưng phía client chỉ gửi một yêu cầu đơn lúc mở stream.'
+        correctAnswerId: B
+      - index: 11
+        question: 'Để mở kết nối RSocket TCP từ client Spring, `RSocketRequester.Builder` thường có lựa chọn nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi `.tcp(host, port)` để kết nối tới server.'
+            explanation: 'Đúng. `RSocketRequester.Builder` cung cấp phương thức `.tcp(String host, int port)` (và `.websocket(URI)` cho WebSocket) để khởi tạo `RSocketRequester` kết nối tới server.'
+          - id: B
+            answer: 'Gọi `.retrieveMono()` để chọn địa chỉ TCP.'
+            explanation: 'Sai. `.retrieveMono()` chỉ được gọi trên `RequestSpec` sau khi đã có `RSocketRequester` kết nối thành công.'
+          - id: C
+            answer: 'Gọi `.route(host, port)` để thiết lập kết nối.'
+            explanation: 'Sai. `.route(...)` nhận tên route logic của thông điệp chứ không nhận địa chỉ host và cổng TCP.'
+          - id: D
+            answer: 'Gọi `.websocket(uri)` để chọn kết nối TCP.'
+            explanation: 'Sai. `.websocket(uri)` cấu hình transport WebSocket (`ws://` hoặc `wss://`) chứ không phải kết nối TCP thuần.'
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Điều tiết luồng, Bảo mật, Phục hồi kết nối và Kiểm thử"
+    questions:
+      - index: 0
+        question: 'Trong RSocket streaming, backpressure giải quyết vấn đề nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thay thế hoàn toàn nhu cầu có connection timeout.'
+            explanation: 'Sai. Timeout vẫn cần thiết để phát hiện và giải phóng các tác vụ hoặc kết nối bị treo.'
+          - id: B
+            answer: 'Bắt client gửi một request HTTP cho mỗi item.'
+            explanation: 'Sai. RSocket không gửi request HTTP riêng cho từng item; nó chỉ gửi frame `REQUEST_N` nhẹ trên cùng kết nối để cấp credit cho bên phát.'
+          - id: C
+            answer: 'Bắt server gửi mọi payload trước khi client nhận.'
+            explanation: 'Sai. Backpressure làm điều ngược lại: server chỉ gửi đúng số lượng payload tối đa theo nhu cầu mà client đã yêu cầu.'
+          - id: D
+            answer: 'Giúp bên nhận điều tiết lượng item được cấp.'
+            explanation: 'Đúng. Nhờ ngữ nghĩa Reactive Streams ở cấp giao thức (`REQUEST_N`), bên tiêu thụ chỉ yêu cầu lượng dữ liệu phù hợp khả năng xử lý, tránh bị bên phát dội ngập bộ đệm và gây tràn bộ nhớ.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Khi upstream nhanh hơn downstream, cách áp dụng backpressure nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giới hạn nhu cầu và dùng bộ đệm có kiểm soát.'
+            explanation: 'Đúng. Downstream giới hạn số phần tử yêu cầu qua `request(n)` (như `limitRate`), kết hợp chiến lược bộ đệm hữu hạn (`onBackpressureBuffer` có kích thước tối đa, drop hoặc latest) để tránh cạn kiệt bộ nhớ.'
+          - id: B
+            answer: 'Buffer không giới hạn để giữ toàn bộ payload.'
+            explanation: 'Sai. Bộ đệm không giới hạn sẽ phình to liên tục khi upstream nhanh hơn downstream kéo dài, dẫn tới lỗi `OutOfMemoryError`.'
+          - id: C
+            answer: 'Cho phép producer gửi liên tục không điều tiết.'
+            explanation: 'Sai. Bỏ qua điều tiết khiến downstream chậm bị quá tải hoàn toàn.'
+          - id: D
+            answer: 'Bỏ mọi tín hiệu request(n) từ downstream.'
+            explanation: 'Sai. Nếu không tôn trọng tín hiệu `request(n)`, nguyên tắc backpressure của Reactive Streams và RSocket bị phá vỡ.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Khi RSocket connection rơi trong lúc xử lý giao dịch, ứng dụng nên lưu ý điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ứng dụng luôn có thể coi yêu cầu chưa được nhận.'
+            explanation: 'Sai. Yêu cầu có thể đã tới server và thậm chí đã thực thi xong đúng lúc phản hồi bị mất trên đường truyền.'
+          - id: B
+            answer: 'RSocket tự động rollback cả giao dịch database.'
+            explanation: 'Sai. Giao thức truyền tải RSocket không quản lý hay tự động rollback transaction của cơ sở dữ liệu phía server.'
+          - id: C
+            answer: 'Không thể suy ra chắc chắn tác vụ đã hoàn tất hay chưa.'
+            explanation: 'Đúng. Đứt kết nối giữa chừng tạo ra trạng thái bất định ở phía client; vì vậy các thao tác thay đổi trạng thái cần idempotency key hoặc kiểm tra lại trạng thái trước khi retry.'
+          - id: D
+            answer: 'Broker luôn xóa các request chưa có response.'
+            explanation: 'Sai. RSocket không mặc định đi qua broker xóa giao dịch đang chạy, và server có thể đã xử lý xong request trước khi phát hiện socket đóng.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Nếu dùng bearer token cho RSocket, cách đưa thông tin xác thực nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gửi token qua metadata xác thực được định nghĩa.'
+            explanation: 'Đúng. Sử dụng Authentication Metadata Extension (`message/x.rsocket.authentication.v0`) với loại `Bearer` trong composite metadata (gửi ở frame `SETUP` cho toàn phiên hoặc trên từng request để làm mới token).'
+          - id: B
+            answer: 'Dùng HTTP status code thay cho token truy cập.'
+            explanation: 'Sai. HTTP status code không có trong frame RSocket và cũng không phải thông tin chứng thực danh tính người dùng.'
+          - id: C
+            answer: 'Chèn token vào stream ID của từng message.'
+            explanation: 'Sai. `Stream ID` là số nguyên 31-bit tăng dần theo giao thức để định danh luồng, không thể chứa bearer token.'
+          - id: D
+            answer: 'Đặt token vào một TCP port mới cho mỗi request.'
+            explanation: 'Sai. Số cổng TCP dùng cho tầng mạng, không thể dùng để truyền bearer token theo từng request.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Muốn bảo vệ dữ liệu RSocket trên đường truyền TCP qua mạng, nên áp dụng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Sử dụng TLS và xác thực danh tính peer phù hợp.'
+            explanation: 'Đúng. Bọc kênh TCP bằng TLS (hoặc dùng WebSocket qua `wss://`) cùng cấu hình truststore/keystore để mã hóa toàn bộ frame và xác minh chứng chỉ peer.'
+          - id: B
+            answer: 'Chỉ thay tên route để che đường dẫn server.'
+            explanation: 'Sai. Đổi tên route chỉ là che giấu bề mặt; dữ liệu trên đường truyền không mã hóa vẫn bị nghe lén hoặc chỉnh sửa dễ dàng.'
+          - id: C
+            answer: 'Dùng session ID thay cho cơ chế mã hóa kênh.'
+            explanation: 'Sai. Session ID không cung cấp tính bảo mật (confidentiality) và toàn vẹn (integrity) trên đường truyền mạng.'
+          - id: D
+            answer: 'Chuyển toàn bộ payload thành base64 trong client.'
+            explanation: 'Sai. Base64 chỉ là phép mã hóa biểu diễn chuỗi thuận nghịch chứ không phải mật mã bảo vệ dữ liệu.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Một route RSocket trả về dữ liệu nhạy cảm. Server nên đặt kiểm tra quyền tại đâu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ dựa vào tên route không công khai cho client.'
+            explanation: 'Sai. Security by obscurity không ngăn được người dùng tự suy đoán hoặc gọi trực tiếp tên route nhạy cảm nếu không có bước kiểm tra quyền ở server.'
+          - id: B
+            answer: 'Cho phép truy cập nếu kết nối được giữ đủ lâu.'
+            explanation: 'Sai. Thời gian tồn tại của kết nối không chứng minh được quyền hạn truy cập tài nguyên.'
+          - id: C
+            answer: 'Thực thi kiểm tra quyền trên route hoặc handler.'
+            explanation: 'Đúng. Kích hoạt Spring Security RSocket (`PayloadSocketAcceptorInterceptor` và `@PreAuthorize` trên `@MessageMapping` / `@ConnectMapping`) để xác thực và phân quyền ngay tại server trước khi xử lý dữ liệu.'
+          - id: D
+            answer: 'Kiểm tra quyền một lần ở trình duyệt phía client.'
+            explanation: 'Sai. Mọi kiểm tra ở phía client đều có thể bị vượt qua dễ dàng bằng client tự viết; quyền truy cập bắt buộc phải được xác minh tại server.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Khi bật tính năng RSocket resume, nhận định nào đúng về khả năng phục hồi?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Resume luôn hoạt động dù hai peer không hỗ trợ.'
+            explanation: 'Sai. Tính năng resume yêu cầu cả client và server cùng bật và thương lượng thành công qua cờ resume trong frame `SETUP`.'
+          - id: B
+            answer: 'Resume cần hỗ trợ thương lượng và dữ liệu đệm phù hợp.'
+            explanation: 'Đúng. Khi mở kết nối, hai phía phải thương lượng resume (`resumeToken`, thời lượng phiên) và giữ bộ đệm các frame đã gửi trong khoảng `sessionDuration` để nối tiếp tại đúng vị trí khi transport tạm đứt.'
+          - id: C
+            answer: 'Resume thay thế được timeout và retry ở ứng dụng.'
+            explanation: 'Sai. Nếu phiên resume hết hạn hoặc server instance bị thay thế mà không giữ state đệm, ứng dụng vẫn cần cơ chế timeout và retry an toàn.'
+          - id: D
+            answer: 'Resume bảo đảm side effect chỉ chạy một lần tuyệt đối.'
+            explanation: 'Sai. Resume giúp nối lại tầng truyền tải các frame phiên RSocket, nhưng nếu phiên hết hạn hoặc client phải gửi lại request thì vẫn cần idempotency ở tầng nghiệp vụ.'
+        correctAnswerId: B
+      - index: 7
+        question: 'Để giám sát RSocket realtime, bộ thông tin nào hữu ích nhất?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tên source file, số dependency và tổng số class.'
+            explanation: 'Sai. Đây là thông tin tĩnh của mã nguồn lúc biên dịch, không phản ánh trạng thái vận hành realtime của các kết nối và stream RSocket.'
+          - id: B
+            answer: 'Chỉ số endpoint REST và thời gian build ứng dụng.'
+            explanation: 'Sai. RSocket không chạy qua các endpoint REST truyền thống và thời gian build không cho biết sức khỏe runtime.'
+          - id: C
+            answer: 'Độ trễ route, số lỗi, hủy stream và tái kết nối.'
+            explanation: 'Đúng. Theo dõi độ trễ từng route, tỷ lệ lỗi (`ERROR` frames), tần suất `CANCEL` stream, số kết nối hoạt động và số lần reconnect/resume giúp phát hiện nhanh tắc nghẽn hoặc rò rỉ luồng.'
+          - id: D
+            answer: 'Chỉ địa chỉ IP của broker và tên bảng database.'
+            explanation: 'Sai. Thông tin cấu hình tĩnh này không đo lường lưu lượng, độ trễ hay sự cố trên các tương tác RSocket.'
+        correctAnswerId: C
+      - index: 8
+        question: 'Khi kiểm thử Flux trả kết quả RSocket, cách nào xác minh nhu cầu và hủy luồng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ thử kết nối TCP mà bỏ qua tín hiệu stream.'
+            explanation: 'Sai. Kiểm tra kết nối TCP không xác minh được luồng dữ liệu, cơ chế `request(n)` hay hành vi khi `cancel()`.'
+          - id: B
+            answer: 'Kiểm tra số route bằng một lần gọi `.toString()`.'
+            explanation: 'Sai. Gọi `.toString()` chỉ in mô tả đối tượng Java chứ không thực thi hay kiểm tra luồng Reactive Streams.'
+          - id: C
+            answer: 'Đọc mọi giá trị trước rồi chỉ xác nhận số lượng.'
+            explanation: 'Sai. Việc đọc hết toàn bộ luồng với nhu cầu không giới hạn không kiểm tra được khả năng cấp từng phần (`request(n)`) và dừng sớm khi `thenCancel()`.'
+          - id: D
+            answer: 'Dùng StepVerifier yêu cầu item rồi thử cancel.'
+            explanation: 'Đúng. `StepVerifier.create(flux, initialRequest)` kèm `.thenRequest(n)`, kiểm tra từng giá trị `.expectNext(...)` và kết thúc bằng `.thenCancel().verify()` giúp kiểm chứng chính xác backpressure và dọn dẹp khi hủy stream.'
+        correctAnswerId: D

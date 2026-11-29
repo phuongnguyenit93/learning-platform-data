@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "URL, cấu trúc thông điệp và ngữ nghĩa phương thức HTTP"
+    questions:
+      - index: 0
+        question: "Client mở `https://api.example.test/orders?state=open#detail`; phần nào không được gửi trong request-target?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`/orders` vì path chỉ để định tuyến phía client"
+            explanation: "Sai vì `/orders` là thành phần path của URI, luôn nằm trong request-target (origin-form) để server xác định tài nguyên được yêu cầu."
+          - id: "B"
+            answer: "`state=open` vì query chuyển thành header Host"
+            explanation: "Sai vì header `Host` chứa thông tin authority (tên miền và cổng như `api.example.test`), còn tham số query vẫn đi kèm trong request-target."
+          - id: "C"
+            answer: "`?state=open` vì query chỉ dùng để hiển thị URL"
+            explanation: "Sai vì chuỗi truy vấn `?state=open` được gửi trực tiếp trong request-target để server lọc hoặc xử lý tham số đầu vào."
+          - id: "D"
+            answer: "`#detail` vì fragment được trình duyệt xử lý"
+            explanation: "Đúng vì theo đặc tả URI và HTTP (RFC 9110/9112), thành phần fragment (`#detail`) chỉ dùng ở phía client/trình duyệt và bị loại bỏ trước khi tạo request-target gửi lên server."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Client gửi HTTP/1.1 GET `/orders?page=2` trực tiếp tới origin server; dòng request nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`GET /orders?page=2 HTTP/2.0`"
+            explanation: "Sai vì HTTP/2 sử dụng khung nhị phân (binary framing) và các pseudo-header như `:method`, `:path` chứ không dùng start-line văn bản `HTTP/2.0`."
+          - id: "B"
+            answer: "`HTTP/1.1 GET /orders?page=2`"
+            explanation: "Sai vì vị trí thành phần bị đảo ngược; phiên bản HTTP đứng ở cuối request-line, không phải ở đầu."
+          - id: "C"
+            answer: "`GET /orders?page=2 HTTP/1.1`"
+            explanation: "Đúng vì cú pháp request-line trong HTTP/1.1 (RFC 9112) theo đúng thứ tự `method SP request-target SP HTTP-version CRLF`, với origin-form `/orders?page=2`."
+          - id: "D"
+            answer: "`GET /orders?page=2 200 OK`"
+            explanation: "Sai vì `200 OK` là mã và cụm lý do của status-line trong HTTP response, không phải phiên bản giao thức trong request-line."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Header Host trong HTTP/1.1 chủ yếu giúp server xác định thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết nối có tiếp tục dùng sau response hiện tại"
+            explanation: "Sai vì việc duy trì hay đóng kết nối TCP sau phản hồi được điều khiển bởi header `Connection` (như `close` hoặc `keep-alive`), không phải `Host`."
+          - id: "B"
+            answer: "Tên máy chủ và cổng theo authority được yêu cầu"
+            explanation: "Đúng vì trong HTTP/1.1 request-target thường chỉ chứa path và query (origin-form), nên header `Host` bắt buộc phải có để cung cấp host (và cổng nếu khác mặc định) giúp server/virtual host định tuyến đúng đích."
+          - id: "C"
+            answer: "Định dạng nội dung mà trình duyệt muốn nhận về"
+            explanation: "Sai vì thương lượng định dạng biểu diễn phản hồi là nhiệm vụ của header `Accept`, không phải `Host`."
+          - id: "D"
+            answer: "Số byte dự kiến nằm trong phần request body"
+            explanation: "Sai vì độ dài octet của message body được khai báo bằng header `Content-Length`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong path của URL, chuỗi `%20` thường được giải mã thành giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một ký tự dấu hỏi để bắt đầu phần query string"
+            explanation: "Sai vì ký tự dấu hỏi `?` có mã ASCII thập lục phân là `3F` (`%3F`), không phải `%20`."
+          - id: "B"
+            answer: "Một ký tự thăng để bắt đầu phần URL fragment"
+            explanation: "Sai vì ký tự `#` có mã ASCII thập lục phân là `23` (`%23`), không phải `%20`."
+          - id: "C"
+            answer: "Một ký tự dấu cách đã được percent-encode"
+            explanation: "Đúng vì trong chuẩn mã hóa URL (percent-encoding), ký tự khoảng trắng (space) có mã ASCII thập phân 32 tương ứng giá trị hex `20`, nên được mã hóa thành `%20`."
+          - id: "D"
+            answer: "Một ký tự gạch chéo để tách hai path segment"
+            explanation: "Sai vì ký tự `/` có mã hex `2F` (`%2F`), và khi dùng làm dấu phân tách segment trên path thì không mã hóa thành `%20`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Tính safe của HTTP GET có ý nghĩa gì đối với hành động mà client yêu cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client yêu cầu ghi nhưng lặp lại không đổi kết quả"
+            explanation: "Sai vì mô tả đó là khái niệm idempotent (thường gắn với PUT/DELETE), còn phương thức safe có ngữ nghĩa chỉ đọc."
+          - id: "B"
+            answer: "Client có thể xóa dữ liệu nếu không gửi request body"
+            explanation: "Sai vì việc xóa dữ liệu làm thay đổi trạng thái tài nguyên, vi phạm tính safe của GET."
+          - id: "C"
+            answer: "Client luôn lấy dữ liệu từ cache mà không gọi server"
+            explanation: "Sai vì GET có thể được cache tùy theo chính sách `Cache-Control`, nhưng bản thân tính safe nói về ngữ nghĩa không thay đổi trạng thái tài nguyên trên server."
+          - id: "D"
+            answer: "Client yêu cầu đọc, không chủ đích sửa trạng thái"
+            explanation: "Đúng vì theo chuẩn HTTP, phương thức an toàn (safe) là phương thức mà ngữ nghĩa của nó chỉ mang tính truy xuất thông tin và client không yêu cầu hay kỳ vọng tạo thay đổi trạng thái trên origin server."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Client dùng HEAD để kiểm tra metadata của tài nguyên; phản hồi nên có đặc điểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả status 304 ngay cả khi chưa có validator nào"
+            explanation: "Sai vì `304 Not Modified` chỉ trả về khi request có điều kiện (như `If-None-Match` hoặc `If-Modified-Since`) khớp với trạng thái hiện tại."
+          - id: "B"
+            answer: "Trả header phù hợp GET nhưng không có message body"
+            explanation: "Đúng vì theo đặc tả HTTP, HEAD giống hệt GET ở phần status và các header (kể cả `Content-Length`, `ETag`, `Content-Type`), ngoại trừ việc server không gửi message body."
+          - id: "C"
+            answer: "Trả status 204 bắt buộc cho mọi tài nguyên tìm thấy"
+            explanation: "Sai vì HEAD của một tài nguyên bình thường vẫn trả `200 OK` như GET tương ứng (chỉ bỏ phần body), không đổi thành `204`."
+          - id: "D"
+            answer: "Trả body JSON rỗng để biểu diễn tài nguyên hiện có"
+            explanation: "Sai vì phản hồi HEAD bị cấm mang message body theo quy định framing của HTTP."
+        correctAnswerId: "B"
+      - index: 6
+        question: "POST `/orders` đã tạo một đơn hàng và server muốn chỉ URI mới; phản hồi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`204 No Content` kèm `ETag` làm địa chỉ đơn hàng"
+            explanation: "Sai vì `ETag` là mã định danh phiên bản nội dung (validator), không phải URI tài nguyên mới, và `204` không diễn đạt rõ việc tạo mới tài nguyên như `201`."
+          - id: "B"
+            answer: "`201 Created` kèm `Location` của đơn hàng mới"
+            explanation: "Đúng vì chuẩn HTTP quy định `201 Created` báo hiệu tài nguyên mới đã được tạo thành công, và header `Location` dùng để chỉ URI của tài nguyên vừa tạo."
+          - id: "C"
+            answer: "`200 OK` kèm `Vary` làm địa chỉ đơn hàng mới"
+            explanation: "Sai vì header `Vary` báo cho cache biết các request header nào ảnh hưởng đến biến thể phản hồi, không phải địa chỉ tài nguyên mới."
+          - id: "D"
+            answer: "`202 Accepted` kèm `Retry-After` của đơn hàng mới"
+            explanation: "Sai vì `202 Accepted` dùng khi yêu cầu mới được tiếp nhận để xử lý sau chứ chưa tạo xong tài nguyên, và `Retry-After` chỉ thời điểm thử lại."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Vì sao PUT được xem là idempotent theo ngữ nghĩa HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lặp cùng yêu cầu có tác động cuối giống một lần"
+            explanation: "Đúng vì PUT thay thế trạng thái tài nguyên tại URI đích xác định; do đó gửi lặp lại nhiều lần cùng một request PUT sẽ cho trạng thái cuối trên server giống như chỉ thực hiện một lần."
+          - id: "B"
+            answer: "Mỗi lần PUT phải trả cùng status và response body"
+            explanation: "Sai vì tính idempotent xét tác động lên trạng thái tài nguyên trên server, không bắt buộc các lần gọi lại phải trả cùng mã trạng thái hay nội dung phản hồi (lần đầu có thể 201, lần sau 200)."
+          - id: "C"
+            answer: "Mỗi lần PUT luôn sinh một resource mới ở URI khác"
+            explanation: "Sai vì sinh resource mới ở URI khác mỗi lần gọi sẽ không idempotent; PUT tác động trực tiếp lên URI đã chỉ định trong request."
+          - id: "D"
+            answer: "PUT không cần xác thực dù resource có dữ liệu riêng"
+            explanation: "Sai vì tính idempotent là thuộc tính ngữ nghĩa thao tác trạng thái, hoàn toàn độc lập với yêu cầu xác thực và phân quyền."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Điều nào đúng về tính idempotent của PATCH?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn sai vì PATCH bắt buộc tạo resource ở URI mới"
+            explanation: "Sai vì PATCH cập nhật một phần tài nguyên hiện có tại URI đích chứ không bắt buộc tạo resource ở URI mới."
+          - id: "B"
+            answer: "Phụ thuộc vào ngữ nghĩa và nội dung patch được gửi"
+            explanation: "Đúng vì PATCH có thể idempotent nếu phép cập nhật là gán giá trị tuyệt đối (ví dụ đặt `status = closed`), nhưng không idempotent nếu phép cập nhật mang tính tương đối (như cộng thêm `count + 1` hoặc nối phần tử vào mảng)."
+          - id: "C"
+            answer: "Được bảo đảm chỉ vì PATCH có cùng URI đích"
+            explanation: "Sai vì cùng một URI đích vẫn có thể chứa phép biến đổi cộng dồn khiến mỗi lần lặp tạo ra kết quả trạng thái khác nhau."
+          - id: "D"
+            answer: "Luôn đúng vì PATCH chỉ thay đổi một trường dữ liệu"
+            explanation: "Sai vì thay đổi một trường theo kiểu tăng dần hoặc trừ dần (như số dư) vẫn làm kết quả thay đổi sau mỗi lần gửi lại."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Tại sao DELETE có thể idempotent dù hai lần gọi nhận status khác nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi lần xóa đều cần tạo một bản sao dữ liệu trước"
+            explanation: "Sai vì tính idempotent không đòi hỏi tạo bản sao dữ liệu trước khi xóa."
+          - id: "B"
+            answer: "DELETE phải hoàn tác lần xóa trước nếu lặp request"
+            explanation: "Sai vì nếu hoàn tác lần xóa trước thì trạng thái tài nguyên sẽ đảo ngược qua lại chứ không giữ nguyên trạng thái đã xóa."
+          - id: "C"
+            answer: "Trạng thái cuối của resource vẫn như sau lần xóa đầu"
+            explanation: "Đúng vì dù lần xóa đầu trả `200`/`204` và lần xóa thứ hai trả `404`/`410`, mục tiêu trạng thái cuối cùng trên server vẫn giống nhau là tài nguyên tại URI đó không còn tồn tại."
+          - id: "D"
+            answer: "Server buộc phải phản hồi cùng một mã trong mọi lần"
+            explanation: "Sai vì chuẩn HTTP không yêu cầu các lần gọi lại một request idempotent phải trả mã trạng thái giống hệt nhau."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Mã trạng thái HTTP, xử lý lỗi và chuyển hướng (Redirect)"
+    questions:
+      - index: 0
+        question: "Response có mã `204 No Content` thì phần message body phải được xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi JSON `null` để client phân tích như object"
+            explanation: "Sai vì gửi chuỗi `null` tức là đã gửi 4 byte message body, vi phạm quy định không có content body của `204`."
+          - id: "B"
+            answer: "Gửi JSON `{}` để biểu diễn tài nguyên đã rỗng"
+            explanation: "Sai vì `{}` vẫn là payload 2 byte trong message body; `204 No Content` cấm hoàn toàn phần nội dung body."
+          - id: "C"
+            answer: "Gửi chuỗi `0` làm body với Content-Type text/plain"
+            explanation: "Sai vì bất kỳ dữ liệu nào nằm trong message body đều không được phép xuất hiện trong phản hồi `204 No Content`."
+          - id: "D"
+            answer: "Không gửi nội dung message body trong phản hồi"
+            explanation: "Đúng vì theo RFC 9110/9112, phản hồi `204 No Content` không được phép chứa message body và kết thúc ngay sau phần header."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Server nhận tác vụ xuất báo cáo nhưng việc chạy đang chờ hàng đợi; mã phản hồi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`202 Accepted`"
+            explanation: "Đúng vì `202 Accepted` biểu thị server đã tiếp nhận yêu cầu để xử lý bất đồng bộ, nhưng tác vụ chưa hoàn thành tại thời điểm trả phản hồi."
+          - id: "B"
+            answer: "`200 OK`"
+            explanation: "Sai vì `200 OK` biểu thị yêu cầu đã xử lý xong đồng bộ và thường trả ngay kết quả hoàn chỉnh."
+          - id: "C"
+            answer: "`201 Created`"
+            explanation: "Sai vì `201 Created` chỉ phù hợp khi tài nguyên kết quả (như file báo cáo) đã được tạo xong ngay lập tức."
+          - id: "D"
+            answer: "`204 No Content`"
+            explanation: "Sai vì `204 No Content` ngụ ý thao tác đã thực thi hoàn tất và không có nội dung trả về."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Client gửi request line sai cú pháp khiến HTTP server không đọc được yêu cầu; status phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`400 Bad Request`"
+            explanation: "Đúng vì `400 Bad Request` biểu thị server không thể hoặc từ chối xử lý yêu cầu do lỗi cú pháp từ phía client (ví dụ request-line hay framing sai chuẩn)."
+          - id: "B"
+            answer: "`422 Unprocessable Content`"
+            explanation: "Sai vì `422` chỉ dùng khi cú pháp HTTP và cấu trúc nội dung đều phân tích được nhưng ngữ nghĩa dữ liệu không hợp lệ."
+          - id: "C"
+            answer: "`502 Bad Gateway`"
+            explanation: "Sai vì `502` là lỗi ở gateway/proxy khi nhận phản hồi không hợp lệ từ upstream server, không phải lỗi cú pháp request từ client."
+          - id: "D"
+            answer: "`409 Conflict`"
+            explanation: "Sai vì `409 Conflict` phản ánh mâu thuẫn với trạng thái hiện tại của tài nguyên chứ không phải lỗi cú pháp giao thức."
+        correctAnswerId: "A"
+      - index: 3
+        question: "URI `/users/xyz` không khớp bất kỳ resource nào được server công bố; status thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`401 Unauthorized`"
+            explanation: "Sai vì `401` dùng khi thiếu hoặc sai thông tin xác thực của client chứ không báo thiếu tài nguyên."
+          - id: "B"
+            answer: "`405 Method Not Allowed`"
+            explanation: "Sai vì `405` áp dụng khi tài nguyên tại URI có tồn tại nhưng không hỗ trợ phương thức HTTP mà client đang gọi."
+          - id: "C"
+            answer: "`404 Not Found`"
+            explanation: "Đúng vì `404 Not Found` thông báo origin server không tìm thấy biểu diễn hiện tại cho tài nguyên đích ứng với URI được yêu cầu."
+          - id: "D"
+            answer: "`406 Not Acceptable`"
+            explanation: "Sai vì `406` xảy ra khi tài nguyên có tồn tại nhưng không có biểu diễn nào đáp ứng các header thương lượng nội dung (như `Accept`)."
+        correctAnswerId: "C"
+      - index: 4
+        question: "URI `/files/7` hỗ trợ GET nhưng không hỗ trợ PATCH; server nên phản hồi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`409 Conflict` và header `Retry-After`"
+            explanation: "Sai vì `409` là xung đột trạng thái tài nguyên chứ không phải phương thức HTTP không được phép."
+          - id: "B"
+            answer: "`404 Not Found` và header `Cache-Control`"
+            explanation: "Sai vì URI `/files/7` có tồn tại (hỗ trợ GET), nên dùng `404` sẽ gây hiểu nhầm rằng tài nguyên không có."
+          - id: "C"
+            answer: "`415 Unsupported Media Type` và header `Vary`"
+            explanation: "Sai vì `415` từ chối định dạng payload (`Content-Type`), không phải từ chối phương thức `PATCH`."
+          - id: "D"
+            answer: "`405 Method Not Allowed` và header `Allow`"
+            explanation: "Đúng vì theo RFC 9110, khi tài nguyên đích tồn tại nhưng không hỗ trợ phương thức được gọi, server trả `405 Method Not Allowed` và bắt buộc kèm header `Allow` liệt kê các phương thức hợp lệ (như `GET`)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Endpoint yêu cầu Bearer token nhưng request chưa cung cấp thông tin xác thực; phản hồi nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`401 Unauthorized` kèm `WWW-Authenticate` thích hợp"
+            explanation: "Đúng vì khi thiếu thông tin xác thực hợp lệ, server trả `401 Unauthorized` và theo chuẩn HTTP phải gửi kèm header `WWW-Authenticate` (ví dụ `Bearer`) để chỉ rõ cơ chế xác thực được chấp nhận."
+          - id: "B"
+            answer: "`404 Not Found` kèm `ETag` của endpoint được gọi"
+            explanation: "Sai vì thiếu thông tin xác thực là lỗi authentication (`401`), không liên quan đến `404` hay validator `ETag`."
+          - id: "C"
+            answer: "`409 Conflict` kèm `Vary` của tài nguyên bị cấm"
+            explanation: "Sai vì `409` dùng cho xung đột trạng thái dữ liệu chứ không dùng cho yêu cầu chưa đăng nhập."
+          - id: "D"
+            answer: "`403 Forbidden` kèm `Location` đến endpoint mới"
+            explanation: "Sai vì `403 Forbidden` thường dùng khi client đã được xác thực nhưng không đủ quyền, còn chưa gửi token xác thực thì chuẩn là `401`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Client đã xác thực nhưng không có quyền đọc resource này; status phù hợp trong trường hợp thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`401 Unauthorized`"
+            explanation: "Sai vì `401` biểu thị chưa xác thực hoặc thông tin xác thực không hợp lệ; ở đây danh tính client đã được xác thực rồi."
+          - id: "B"
+            answer: "`405 Method Not Allowed`"
+            explanation: "Sai vì `405` nói về việc endpoint không hỗ trợ HTTP method, không liên quan đến quyền hạn của người dùng."
+          - id: "C"
+            answer: "`422 Unprocessable Content`"
+            explanation: "Sai vì `422` dùng khi nội dung payload không hợp lệ về mặt ngữ nghĩa nghiệp vụ."
+          - id: "D"
+            answer: "`403 Forbidden`"
+            explanation: "Đúng vì `403 Forbidden` biểu thị server đã hiểu yêu cầu và danh tính client nhưng từ chối cấp quyền thực hiện (lỗi authorization)."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Client vượt hạn mức request và server muốn chỉ thời điểm thử lại; cách phản hồi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`429 Too Many Requests` với `Retry-After`"
+            explanation: "Đúng vì `429 Too Many Requests` báo lỗi vượt giới hạn tần suất gọi (rate limit) và header `Retry-After` cho client biết cần chờ bao lâu hoặc tới mốc thời gian nào mới nên gửi lại."
+          - id: "B"
+            answer: "`409 Conflict` với `Content-Encoding`"
+            explanation: "Sai vì `409` là xung đột trạng thái và `Content-Encoding` chỉ định thuật toán nén body, không dùng cho rate limit."
+          - id: "C"
+            answer: "`408 Request Timeout` với `Content-Range`"
+            explanation: "Sai vì `408` báo client truyền yêu cầu quá chậm và `Content-Range` dùng cho phản hồi từng phần (`206`)."
+          - id: "D"
+            answer: "`503 Service Unavailable` với `If-Match`"
+            explanation: "Sai vì `If-Match` là request header điều kiện cập nhật chứ không phải header chỉ dẫn thời điểm retry."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Client cần chuyển POST sang URI mới vĩnh viễn mà vẫn giữ method và body; status redirect nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`303 See Other` để giữ body của request POST cũ"
+            explanation: "Sai vì `303 See Other` chỉ định client chuyển sang gọi `GET` tại URI mới và bỏ body của request POST ban đầu."
+          - id: "B"
+            answer: "`308 Permanent Redirect` để giữ method ban đầu"
+            explanation: "Đúng vì `308 Permanent Redirect` biểu thị chuyển hướng vĩnh viễn và nghiêm cấm client thay đổi phương thức HTTP (giữ nguyên `POST` và request body) khi gọi lại URI ở header `Location`."
+          - id: "C"
+            answer: "`302 Found` để bảo đảm không đổi method ban đầu"
+            explanation: "Sai vì `302 Found` là chuyển hướng tạm thời và trong thực tế các trình duyệt/client thường đổi POST thành GET khi theo `302`."
+          - id: "D"
+            answer: "`301 Moved Permanently` để luôn giữ method POST"
+            explanation: "Sai vì dù về lý thuyết cũ có ý định giữ method, chuẩn HTTP cho phép nhiều user-agent đổi POST thành GET khi gặp `301`, nên cần dùng `308` để bảo đảm giữ nguyên method."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Sau khi xử lý POST form, server muốn browser mở trang kết quả bằng GET; nên trả redirect nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`307 Temporary Redirect` giữ POST tới trang mới"
+            explanation: "Sai vì `307` yêu cầu giữ nguyên phương thức `POST` và gửi lại body tới trang mới, không chuyển sang `GET`."
+          - id: "B"
+            answer: "`308 Permanent Redirect` giữ POST tới trang mới"
+            explanation: "Sai vì `308` là chuyển hướng vĩnh viễn và giữ nguyên phương thức `POST`, không phù hợp cho mẫu Post/Redirect/Get."
+          - id: "C"
+            answer: "`304 Not Modified` điều hướng tới trang kết quả"
+            explanation: "Sai vì `304` chỉ dùng để xác nhận bản lưu trong cache vẫn còn hiệu lực, không phải mã chuyển hướng sang URI mới."
+          - id: "D"
+            answer: "`303 See Other` với `Location` tới trang kết quả"
+            explanation: "Đúng vì `303 See Other` được thiết kế chuẩn cho mẫu Post/Redirect/Get: server đã xử lý xong POST và hướng dẫn client truy vấn trang kết quả tại `Location` bằng phương thức `GET`."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Khi nhận `307 Temporary Redirect`, client gửi lại request tới URI mới theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên method và body của request ban đầu"
+            explanation: "Đúng vì `307 Temporary Redirect` là bản chuẩn hóa chặt chẽ của chuyển hướng tạm thời, yêu cầu client không được đổi phương thức HTTP và phải gửi lại nguyên method cùng body tới URI mới."
+          - id: "B"
+            answer: "Giữ body nhưng buộc đổi method thành GET mới"
+            explanation: "Sai vì không được đổi method sang GET với `307`, và request GET cũng không nên mang body."
+          - id: "C"
+            answer: "Chuyển mọi method thành GET và loại bỏ body cũ"
+            explanation: "Sai vì hành vi chuyển POST thành GET và bỏ body thuộc về `303 See Other`, trái ngược với quy tắc của `307`."
+          - id: "D"
+            answer: "Chỉ gửi HEAD để xác nhận URI trước khi chuyển"
+            explanation: "Sai vì client theo dõi `Location` phải thực hiện lại đúng yêu cầu ban đầu chứ không tự đổi thành `HEAD`."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Bộ nhớ đệm (Cache), ETag và thương lượng nội dung"
+    questions:
+      - index: 0
+        question: "Server trả header ETag trên response GET; mục đích chính của giá trị này là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo loại media type được phép gửi từ client"
+            explanation: "Sai vì loại media type được khai báo bằng `Content-Type` hoặc `Accept`, không phải `ETag`."
+          - id: "B"
+            answer: "Gợi ý khoảng thời gian cần chờ trước khi retry"
+            explanation: "Sai vì thời gian chờ trước khi thử lại được truyền qua header `Retry-After`."
+          - id: "C"
+            answer: "Cung cấp validator cho biểu diễn resource hiện tại"
+            explanation: "Đúng vì `ETag` (Entity Tag) là chuỗi định danh phiên bản (validator) của một biểu diễn tài nguyên tại thời điểm phản hồi, phục vụ kiểm tra cache có điều kiện và khóa lạc quan."
+          - id: "D"
+            answer: "Chỉ định URI để tạo bản sao resource mới nhất"
+            explanation: "Sai vì `ETag` chỉ là thẻ phiên bản mờ (opaque tag) của biểu diễn dữ liệu, không phải đường dẫn URI."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Client gửi GET `If-None-Match` trùng ETag hiện tại; phản hồi nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`200 OK` bắt buộc gửi lại response body như cũ"
+            explanation: "Sai vì gửi lại toàn bộ body khi ETag vẫn khớp sẽ làm mất tác dụng tiết kiệm băng thông của truy vấn có điều kiện."
+          - id: "B"
+            answer: "`304 Not Modified` và không có response body"
+            explanation: "Đúng vì với GET/HEAD, khi giá trị trong `If-None-Match` khớp ETag hiện tại nghĩa là tài nguyên chưa đổi, server trả `304 Not Modified` không kèm body để client dùng bản trong cache."
+          - id: "C"
+            answer: "`412 Precondition Failed` cho mọi request GET này"
+            explanation: "Sai vì chuẩn HTTP quy định khi `If-None-Match` không thỏa với phương thức GET hoặc HEAD thì trả `304 Not Modified`, còn `412` áp dụng cho các phương thức ghi như PUT/DELETE/PATCH."
+          - id: "D"
+            answer: "`206 Partial Content` và chỉ gửi trường đã đổi"
+            explanation: "Sai vì `206 Partial Content` dùng cho truy vấn dải byte (`Range`), không phải trả một phần trường JSON khi kiểm tra ETag."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Client PUT `If-Match` chứa ETag cũ, không khớp biểu diễn hiện tại; status nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`428 Precondition Required`"
+            explanation: "Sai vì `428` dùng khi client quên không gửi header điều kiện (như thiếu `If-Match`), còn ở đây client đã gửi `If-Match` nhưng giá trị bị cũ."
+          - id: "B"
+            answer: "`304 Not Modified`"
+            explanation: "Sai vì `304` chỉ áp dụng cho thao tác đọc có điều kiện (GET/HEAD) khi cache còn khớp, không dùng cho lỗi xung đột phiên bản khi PUT."
+          - id: "C"
+            answer: "`412 Precondition Failed`"
+            explanation: "Đúng vì khi điều kiện tiên quyết trong `If-Match` đánh giá là sai (ETag client gửi không khớp ETag hiện tại trên server), server phải từ chối cập nhật với mã `412 Precondition Failed` để chống ghi đè."
+          - id: "D"
+            answer: "`409 Conflict`"
+            explanation: "Sai vì với cơ chế HTTP conditional request dùng `If-Match`, mã chuẩn cho điều kiện header không khớp là `412 Precondition Failed`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Dữ liệu response không được lưu ở bất cứ cache nào; chỉ thị Cache-Control nào diễn đạt đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`private` yêu cầu mọi cache không lưu response"
+            explanation: "Sai vì `private` vẫn cho phép cache riêng của trình duyệt/client lưu lại response, chỉ cấm cache dùng chung (shared cache)."
+          - id: "B"
+            answer: "`no-store` yêu cầu cache không lưu response"
+            explanation: "Đúng vì `Cache-Control: no-store` cấm cả cache riêng lẫn cache dùng chung lưu giữ bất kỳ phần nào của request hay response vào bộ nhớ bền vững hoặc tạm thời."
+          - id: "C"
+            answer: "`max-age=0` yêu cầu mọi cache không lưu response"
+            explanation: "Sai vì `max-age=0` chỉ đánh dấu bản lưu hết hạn ngay (stale) và cần xác thực lại trước khi dùng, chứ không cấm lưu trữ vào cache."
+          - id: "D"
+            answer: "`no-cache` yêu cầu cache không lưu response"
+            explanation: "Sai vì `no-cache` vẫn cho phép cache lưu response nhưng bắt buộc phải xác thực lại với origin server trước mỗi lần sử dụng lại."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Cache-Control `no-cache` trên response cho phép cache làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu response và dùng lại khi còn trong thời gian max-age"
+            explanation: "Sai vì nếu có `no-cache` đi kèm thì cache không được tự ý dùng lại bản lưu mà bỏ qua bước xác thực lại với origin server."
+          - id: "B"
+            answer: "Lưu response nhưng phải xác thực lại trước khi dùng"
+            explanation: "Đúng vì `no-cache` nghĩa là cho phép lưu giữ response trong cache, nhưng trước khi phục vụ bất kỳ request nào từ bản lưu đó thì cache bắt buộc phải re-validate với origin server (ví dụ qua `If-None-Match`)."
+          - id: "C"
+            answer: "Cấm lưu bất cứ byte nào của response vào cache"
+            explanation: "Sai vì hành vi cấm lưu trữ hoàn toàn là ý nghĩa của chỉ thị `no-store`, không phải `no-cache`."
+          - id: "D"
+            answer: "Cho cache chia sẻ phát response mà không cần xác thực"
+            explanation: "Sai vì `no-cache` yêu cầu mọi cache phải xác thực lại trước khi sử dụng lại bản đã lưu."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Response chứa nội dung riêng của người dùng; directive nào cấm cache dùng chung lưu nó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Cache-Control: private`"
+            explanation: "Đúng vì `private` chỉ cho phép các private cache (như trình duyệt trên thiết bị của người dùng đó) lưu response và cấm mọi shared cache (như CDN, proxy trung gian) lưu trữ."
+          - id: "B"
+            answer: "`Cache-Control: max-age=3600`"
+            explanation: "Sai vì `max-age=3600` chỉ quy định thời gian tươi (freshness lifetime) là 1 giờ, không hạn chế shared cache lưu trữ nếu không có `private`."
+          - id: "C"
+            answer: "`Cache-Control: public`"
+            explanation: "Sai vì `public` cho phép cả cache dùng chung lưu trữ response đó để phục vụ cho nhiều người dùng."
+          - id: "D"
+            answer: "`Cache-Control: immutable`"
+            explanation: "Sai vì `immutable` báo rằng tài nguyên sẽ không đổi trong suốt thời gian fresh để tránh reload lại, không ngăn shared cache lưu trữ."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Server trả gzip hoặc br tùy `Accept-Encoding`; nên thêm header nào để cache tách biến thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Vary: Authorization` để phân biệt cách nén"
+            explanation: "Sai vì `Vary: Authorization` khóa cache theo thông tin xác thực chứ không phân tách biến thể theo thuật toán nén client hỗ trợ."
+          - id: "B"
+            answer: "`Vary: Content-Length` để phân biệt cách nén"
+            explanation: "Sai vì `Content-Length` là response header chỉ độ dài body chứ không phải request header quyết định cách chọn biến thể nén."
+          - id: "C"
+            answer: "`Vary: Accept-Encoding` để phân biệt cách nén"
+            explanation: "Đúng vì header `Vary: Accept-Encoding` báo cho cache biết nội dung response phụ thuộc vào giá trị `Accept-Encoding` của request, giúp cache lưu riêng bản `gzip`, `br` và bản không nén."
+          - id: "D"
+            answer: "`Vary: Content-Type` để phân biệt cách nén"
+            explanation: "Sai vì `Content-Type` mô tả media type của payload, không phải request header dùng để thương lượng thuật toán nén."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Client gửi `Accept: application/xml`, server chỉ tạo JSON và chọn từ chối; status nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`406 Not Acceptable`"
+            explanation: "Đúng vì `406 Not Acceptable` báo hiệu tài nguyên đích không có biểu diễn nào phù hợp với các tiêu chí thương lượng nội dung mà client yêu cầu trong `Accept` (hoặc `Accept-Language`, `Accept-Charset`)."
+          - id: "B"
+            answer: "`415 Unsupported Media Type`"
+            explanation: "Sai vì `415` dùng khi request body mà client gửi lên có `Content-Type` không được server hỗ trợ, không phải lỗi định dạng response client muốn nhận."
+          - id: "C"
+            answer: "`400 Bad Request`"
+            explanation: "Sai vì `400` chỉ lỗi cú pháp tổng quát; chuẩn HTTP có mã chuyên biệt `406` cho từ chối theo content negotiation."
+          - id: "D"
+            answer: "`422 Unprocessable Content`"
+            explanation: "Sai vì `422` dùng khi payload đầu vào hợp lệ về cú pháp và media type nhưng sai quy tắc ngữ nghĩa."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Endpoint chỉ nhận JSON, client POST với `Content-Type: application/xml`; status nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`404 Not Found`"
+            explanation: "Sai vì endpoint vẫn tồn tại; yêu cầu bị từ chối do định dạng payload gửi lên chứ không phải thiếu URI."
+          - id: "B"
+            answer: "`406 Not Acceptable`"
+            explanation: "Sai vì `406` áp dụng khi server không tạo được response khớp header `Accept` của client, còn ở đây lỗi nằm ở `Content-Type` của request body."
+          - id: "C"
+            answer: "`415 Unsupported Media Type`"
+            explanation: "Đúng vì `415 Unsupported Media Type` được dùng khi origin server từ chối xử lý request do định dạng payload (`Content-Type: application/xml`) không được phương thức và tài nguyên đó hỗ trợ."
+          - id: "D"
+            answer: "`409 Conflict`"
+            explanation: "Sai vì `409` phản ánh xung đột với trạng thái tài nguyên hiện tại, không liên quan đến kiểu media của request body."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Client gửi `Accept-Encoding: gzip`, server thực sự nén response bằng gzip; header nào mô tả body?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Content-Type: gzip` để báo body có dạng JSON"
+            explanation: "Sai vì `Content-Type` chỉ ra kiểu media gốc của nội dung chưa nén (ví dụ `application/json`), không bị thay bằng `gzip`."
+          - id: "B"
+            answer: "`Content-Encoding: gzip` trên response đã nén"
+            explanation: "Đúng vì `Content-Encoding: gzip` cho client biết biểu diễn payload đã được áp dụng thuật toán nén `gzip` và cần giải nén để thu được dữ liệu gốc theo `Content-Type`."
+          - id: "C"
+            answer: "`Transfer-Encoding: gzip` để chỉ loại resource"
+            explanation: "Sai vì `Transfer-Encoding` thuộc lớp truyền tải hop-by-hop (chủ yếu dùng `chunked` trong HTTP/1.1), còn nén biểu diễn tài nguyên chuẩn là `Content-Encoding`."
+          - id: "D"
+            answer: "`Accept-Encoding: gzip` để khai báo body đã nén"
+            explanation: "Sai vì `Accept-Encoding` là request header do client gửi lên để liệt kê các kiểu nén mình hỗ trợ, không phải response header mô tả body."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Framing body, kết nối, phiên bản HTTP, TLS và lỗi truyền tải"
+    questions:
+      - index: 0
+        question: "Với HTTP/1.1 và request body chứa tiếng Việt UTF-8, `Content-Length` đếm đại lượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số ký tự Unicode trước khi mã hóa thành UTF-8"
+            explanation: "Sai vì mỗi ký tự tiếng Việt có dấu trong UTF-8 thường chiếm 2 đến 3 byte; đếm theo số ký tự sẽ làm `Content-Length` bị thiếu so với luồng byte thực tế."
+          - id: "B"
+            answer: "Số phần tử JSON nằm trong body của request"
+            explanation: "Sai vì tầng framing HTTP không phân tích cấu trúc JSON để đếm phần tử mà chỉ đọc đúng số lượng byte thô của thông điệp."
+          - id: "C"
+            answer: "Số dòng văn bản mà request body đã truyền đi"
+            explanation: "Sai vì framing theo `Content-Length` dựa vào kích thước nhị phân chứ không đếm số dòng ký tự xuống dòng."
+          - id: "D"
+            answer: "Số octet thực tế của body được truyền qua mạng"
+            explanation: "Đúng vì theo RFC 9110/9112, `Content-Length` luôn đo chính xác số lượng octet (8-bit byte) của message body sau khi đã mã hóa (như UTF-8 hoặc nén) để bên nhận tách đúng ranh giới thông điệp."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong HTTP/1.1, muốn truyền body theo từng chunk khi chưa biết tổng chiều dài trước; header nào dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Accept-Encoding: chunked` để server gửi body dạng chunk"
+            explanation: "Sai vì `Accept-Encoding` dùng để thương lượng thuật toán nén (như `gzip`, `br`), không dùng cho chunked framing."
+          - id: "B"
+            answer: "`Content-Length: chunked` để đánh dấu số byte chưa biết"
+            explanation: "Sai vì giá trị của `Content-Length` bắt buộc phải là số nguyên không âm biểu thị số octet; viết chữ `chunked` là sai cú pháp."
+          - id: "C"
+            answer: "`Content-Encoding: chunked` để báo nén body theo chunk"
+            explanation: "Sai vì `Content-Encoding` mô tả phép biến đổi nén nội dung, không phải cơ chế phân khung truyền tải của HTTP/1.1."
+          - id: "D"
+            answer: "`Transfer-Encoding: chunked` cho framing theo chunk"
+            explanation: "Đúng vì trong HTTP/1.1, `Transfer-Encoding: chunked` cho phép gửi dữ liệu thành từng khối có tiền tố độ dài hex và kết thúc bằng chunk kích thước `0`, không cần biết trước `Content-Length`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Client gửi `Expect: 100-continue` trước body lớn; server phản hồi `100 Continue` có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client cần đóng kết nối TCP trước khi gửi request"
+            explanation: "Sai vì đóng kết nối TCP sẽ hủy bỏ luôn yêu cầu hiện tại chứ không phải tín hiệu tiếp tục gửi body."
+          - id: "B"
+            answer: "Client có thể tiếp tục gửi request body đang chờ"
+            explanation: "Đúng vì mã tạm thời `100 Continue` thông báo server đã nhận và chấp nhận phần header ban đầu (như xác thực, kích thước, Content-Type), nên client hãy tiếp tục truyền phần body lớn."
+          - id: "C"
+            answer: "Server yêu cầu client thay body bằng dữ liệu khác"
+            explanation: "Sai vì nếu từ chối yêu cầu, server sẽ trả thẳng mã lỗi cuối như `401`, `413` hoặc `415` thay vì `100 Continue`."
+          - id: "D"
+            answer: "Server đã xử lý xong và gửi response cuối cùng"
+            explanation: "Sai vì `100 Continue` là phản hồi trung gian (1xx); sau khi nhận đủ body và xử lý xong, server vẫn phải trả về một status cuối cùng (2xx/4xx/5xx)."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Server HTTP/1.1 trả `Connection: close`; client nên hiểu kết nối thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết nối hiện tại sẽ đóng sau khi response hoàn tất"
+            explanation: "Đúng vì trong kết nối bền vững (persistent connection) mặc định của HTTP/1.1, header `Connection: close` báo hiệu bên gửi sẽ đóng kết nối TCP ngay sau khi hoàn tất truyền thông điệp hiện tại."
+          - id: "B"
+            answer: "Server sẽ giữ TCP kết nối để chạy nhiều request nữa"
+            explanation: "Sai vì hành vi giữ kết nối để tái sử dụng nhiều request là keep-alive, trái ngược với chỉ thị `Connection: close`."
+          - id: "C"
+            answer: "Client phải tự chuyển sang HTTP/2 cho request kế"
+            explanation: "Sai vì `Connection: close` chỉ báo kết thúc phiên kết nối HTTP/1.1 hiện tại, không ép buộc nâng cấp giao thức sang HTTP/2."
+          - id: "D"
+            answer: "Server chỉ đóng một HTTP/2 stream đang hoạt động"
+            explanation: "Sai vì giao thức HTTP/2 không sử dụng header `Connection` (connection-specific headers bị cấm trong HTTP/2)."
+        correctAnswerId: "A"
+      - index: 4
+        question: "HTTP/2 cho phép nhiều HTTP request chạy đồng thời trên cùng kết nối bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay mọi kết nối TCP bằng datagram QUIC ở ứng dụng"
+            explanation: "Sai vì truyền tải dựa trên QUIC/UDP là đặc trưng của HTTP/3, còn HTTP/2 vẫn chạy trên một kết nối TCP."
+          - id: "B"
+            answer: "Tạo một kết nối TCP mới cho từng header của request"
+            explanation: "Sai vì HTTP/2 hướng tới giảm số kết nối TCP bằng cách dùng chung một kết nối cho nhiều luồng thay vì mở mới liên tục."
+          - id: "C"
+            answer: "Gửi request tuần tự, đợi xong response mới gửi tiếp"
+            explanation: "Sai vì gửi tuần tự từng cặp một là hạn chế head-of-line blocking ở tầng ứng dụng của HTTP/1.1 khi không pipelining."
+          - id: "D"
+            answer: "Multiplexing nhiều stream trong một kết nối TCP"
+            explanation: "Đúng vì HTTP/2 chia thông điệp thành các frame nhị phân gắn `stream ID`, cho phép ghép kênh (multiplexing) xen kẽ nhiều cặp request/response đồng thời trên một kết nối TCP duy nhất."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Giao thức nền phổ biến của HTTP/3 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP/1.1 chạy trên TLS với kết nối giữ lâu"
+            explanation: "Sai vì đó là HTTPS chạy trên HTTP/1.1 qua TCP/TLS, không phải kiến trúc của HTTP/3."
+          - id: "B"
+            answer: "WebSocket chạy trên TCP sau bước nâng cấp"
+            explanation: "Sai vì WebSocket là giao thức truyền thông hai chiều song công tách biệt sau HTTP Upgrade, không phải tầng vận chuyển của HTTP/3."
+          - id: "C"
+            answer: "HTTP/2 chạy trên TCP với frame nhị phân"
+            explanation: "Sai vì HTTP/2 vẫn chịu ảnh hưởng head-of-line blocking ở tầng TCP; HTTP/3 chuyển sang tầng vận chuyển mới để khắc phục."
+          - id: "D"
+            answer: "QUIC chạy trên UDP với các stream độc lập"
+            explanation: "Đúng vì HTTP/3 vận hành trên QUIC (xây dựng trên UDP tích hợp sẵn TLS 1.3), giúp các stream độc lập nhau và tránh hiện tượng mất một gói tin làm nghẽn toàn bộ các stream còn lại."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi dùng HTTPS tới origin với chứng chỉ hợp lệ, TLS chủ yếu cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa URL nhưng không bảo vệ phần header và body"
+            explanation: "Sai vì trong HTTPS, toàn bộ thông điệp HTTP (gồm request line/path/query, headers và body) đều nằm bên trong kênh TLS đã được mã hóa."
+          - id: "B"
+            answer: "Bảo đảm server không bao giờ trả status lỗi 5xx"
+            explanation: "Sai vì TLS bảo vệ kênh truyền chứ không loại bỏ lỗi xử lý nội bộ hay sự cố phía ứng dụng server (5xx)."
+          - id: "C"
+            answer: "Mã hóa luồng truyền và xác thực máy chủ theo chứng chỉ"
+            explanation: "Đúng vì TLS mã hóa dữ liệu để bảo mật và toàn vẹn trên đường truyền, đồng thời dùng chuỗi chứng chỉ số hợp lệ để client xác minh đúng danh tính origin server."
+          - id: "D"
+            answer: "Tự bảo đảm mọi request nghiệp vụ đều idempotent"
+            explanation: "Sai vì tính idempotent phụ thuộc vào thiết kế phương thức HTTP và logic nghiệp vụ ứng dụng, không do TLS tạo ra."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Gateway có thể kết nối tới upstream nhưng nhận phản hồi HTTP không hợp lệ; status gateway nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`408 Request Timeout`"
+            explanation: "Sai vì `408` báo phía client gửi yêu cầu tới server quá chậm, không dùng cho lỗi phản hồi từ upstream tới gateway."
+          - id: "B"
+            answer: "`504 Gateway Timeout`"
+            explanation: "Sai vì `504` dùng khi gateway không nhận được phản hồi kịp thời (hết thời gian chờ) từ upstream, còn ở đây upstream đã trả về nhưng phản hồi không hợp lệ."
+          - id: "C"
+            answer: "`502 Bad Gateway`"
+            explanation: "Đúng vì `502 Bad Gateway` biểu thị server đóng vai trò gateway hoặc proxy đã nhận được một phản hồi không hợp lệ (invalid response) từ upstream server khi chuyển tiếp yêu cầu."
+          - id: "D"
+            answer: "`503 Service Unavailable`"
+            explanation: "Sai vì `503` biểu thị dịch vụ tạm thời quá tải hoặc bảo trì, không đặc tả tình huống nhận phản hồi HTTP sai chuẩn từ upstream."
+        correctAnswerId: "C"
+      - index: 8
+        question: "TCP bị reset trước khi client nhận được status line HTTP hợp lệ; client cần phân loại tình huống thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lỗi truyền tải vì chưa có response HTTP hợp lệ"
+            explanation: "Đúng vì khi kết nối TCP bị ngắt (RST) trước lúc nhận được status-line, chưa hề có thông điệp HTTP response nào tồn tại, nên client phải phân loại đây là lỗi truyền tải/mạng (transport failure) chứ không gán bừa thành mã HTTP."
+          - id: "B"
+            answer: "HTTP 408 vì server đã trả trạng thái timeout"
+            explanation: "Sai vì client chưa nhận được status-line nào từ server nên không có phản hồi `408` thực sự."
+          - id: "C"
+            answer: "HTTP 204 vì kết nối đóng mà không có body"
+            explanation: "Sai vì `204` là một mã thành công có status-line `HTTP/1.1 204 No Content` rõ ràng, khác hẳn việc kết nối bị reset đột ngột trước khi có phản hồi."
+          - id: "D"
+            answer: "HTTP 500 vì origin chắc chắn gặp lỗi xử lý nội bộ"
+            explanation: "Sai vì reset TCP có thể xuất phát từ mạng, firewall, cân bằng tải hoặc tiến trình sập trước/trong khi xử lý; chưa có HTTP 500 thực tế để khẳng định trạng thái ứng dụng."
+        correctAnswerId: "A"

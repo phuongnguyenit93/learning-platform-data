@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình ETL/ELT, Batch, Streaming, CDC và Incremental"
+    questions:
+      - index: 0
+        question: 'Pipeline muốn dùng khả năng SQL của data warehouse để biến đổi sau khi nạp dữ liệu; mô hình nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'CDC: thu log giao dịch rồi bỏ qua biến đổi'
+            explanation: 'Sai. CDC (Change Data Capture) là kỹ thuật thu thập thay đổi từ nguồn, không phải mô hình quyết định biến đổi dữ liệu bằng SQL sau khi nạp vào kho đích.'
+          - id: B
+            answer: 'Batch: gom dữ liệu theo lịch trước khi nạp vào kho'
+            explanation: 'Sai. Batch chỉ nói về nhịp độ gom và chạy dữ liệu theo lô theo lịch, không phân biệt việc biến đổi diễn ra trước hay sau khi nạp vào data warehouse.'
+          - id: C
+            answer: 'ETL: biến đổi tại nguồn rồi mới chuyển sang kho đích'
+            explanation: 'Sai. Trong mô hình ETL (Extract-Transform-Load), bước Transform diễn ra ở tầng xử lý trung gian trước khi Load vào kho, không tận dụng năng lực SQL của data warehouse cho dữ liệu thô.'
+          - id: D
+            answer: 'ELT: nạp dữ liệu trước, biến đổi trong kho đích'
+            explanation: 'Đúng. ELT (Extract-Load-Transform) đưa dữ liệu thô vào data warehouse trước rồi chạy các phép biến đổi bằng SQL hoặc công cụ như dbt ngay trên năng lực tính toán của kho.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Nguồn là cơ sở dữ liệu giao dịch đang chịu tải cao; rủi ro chính khi liên tục quét toàn bảng để đồng bộ là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tăng nguy cơ ghi trùng khi chưa có khóa idempotent'
+            explanation: 'Sai. Ghi trùng khi chưa có khóa idempotent là rủi ro ở phía đích khi nạp lặp lại, không phải tác động trực tiếp lớn nhất lên CSDL nguồn từ việc quét toàn bảng.'
+          - id: B
+            answer: 'Làm khó bảo toàn thứ tự event khi nạp song song'
+            explanation: 'Sai. Khó giữ thứ tự event là vấn đề của phân mảnh và xử lý song song luồng sự kiện, không phải hệ quả đặc thù của thao tác full table scan trên nguồn.'
+          - id: C
+            answer: 'Tăng độ trễ truyền dữ liệu từ kho đích tới báo cáo'
+            explanation: 'Sai. Độ trễ từ kho đích tới báo cáo thuộc tầng truy vấn BI/kho đích, không phải rủi ro chính xảy ra tại CSDL giao dịch nguồn.'
+          - id: D
+            answer: 'Tăng tải đọc ở nguồn, ảnh hưởng truy vấn giao dịch'
+            explanation: 'Đúng. Quét toàn bảng liên tục tiêu tốn I/O đĩa, CPU và bộ nhớ đệm (buffer pool) trên CSDL OLTP nguồn, làm chậm các giao dịch nghiệp vụ đang chạy.'
+        correctAnswerId: D
+      - index: 2
+        question: 'Báo cáo tài chính chỉ cần cập nhật sau giờ chốt sổ mỗi ngày; cách xử lý nào phù hợp với yêu cầu này?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Stream từng sự kiện với thời gian phản hồi mili giây'
+            explanation: 'Sai. Streaming mili giây làm tăng chi phí vận hành và độ phức tạp xử lý dữ liệu đến trễ không cần thiết khi nghiệp vụ chỉ yêu cầu chốt số một lần mỗi ngày.'
+          - id: B
+            answer: 'Đồng bộ toàn bộ bảng sau mỗi request của dashboard'
+            explanation: 'Sai. Kích hoạt full sync mỗi khi người dùng mở dashboard sẽ gây quá tải cả hệ thống nguồn lẫn kho dữ liệu và tạo độ trễ phản hồi rất lớn.'
+          - id: C
+            answer: 'Chạy batch theo lịch trên một khoảng dữ liệu rõ ràng'
+            explanation: 'Đúng. Xử lý batch theo lịch sau giờ chốt sổ giúp khoanh vùng chính xác tập giao dịch của ngày đó, dễ đối soát số dư và tối ưu tài nguyên tính toán.'
+          - id: D
+            answer: 'Đọc log CDC riêng cho từng ô trong báo cáo tổng hợp'
+            explanation: 'Sai. Tách luồng đọc log CDC riêng lẻ cho từng ô báo cáo vừa lãng phí tài nguyên vừa khó đảm bảo tính nhất quán giữa các chỉ tiêu tài chính.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Dashboard vận hành cần thấy giao dịch mới trong vài giây; cách tích hợp nào đáp ứng trực tiếp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Xử lý sự kiện gần thời gian thực qua streaming'
+            explanation: 'Đúng. Kiến trúc streaming thu thập và xử lý liên tục từng sự kiện ngay khi phát sinh, đáp ứng độ trễ vài giây cho dashboard vận hành.'
+          - id: B
+            answer: 'Chạy full snapshot định kỳ vào cuối mỗi ngày'
+            explanation: 'Sai. Full snapshot cuối ngày có độ trễ lên đến 24 giờ, hoàn toàn không đáp ứng yêu cầu hiển thị giao dịch mới trong vài giây.'
+          - id: C
+            answer: 'Làm mới báo cáo thủ công mỗi khi người dùng mở'
+            explanation: 'Sai. Việc người dùng tự làm mới giao diện chỉ tải lại báo cáo nếu nguồn dữ liệu phía sau đã được cập nhật liên tục, không giải quyết pipeline đồng bộ.'
+          - id: D
+            answer: 'Lấy dữ liệu từ bản xuất CSV của ca trước'
+            explanation: 'Sai. Tập tin CSV từ ca làm việc trước chứa dữ liệu cũ và mang tính thủ công, không thể phản ánh giao dịch gần thời gian thực.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Trong đồng bộ cơ sở dữ liệu, đặc điểm chính của CDC dựa trên transaction log là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Quét mọi dòng có created_at mới hơn lần đồng bộ'
+            explanation: 'Sai. Truy vấn theo `created_at` là cách lấy incremental dựa trên truy vấn SQL (query-based), dễ bỏ sót các bản ghi update hoặc delete.'
+          - id: B
+            answer: 'So sánh checksum cả bảng ở hai lần xuất dữ liệu'
+            explanation: 'Sai. So sánh diff/checksum giữa hai bản xuất đòi hỏi đọc toàn bộ bảng ở mỗi chu kỳ, tốn tài nguyên và không dùng transaction log.'
+          - id: C
+            answer: 'Đọc bản backup hàng ngày để tìm các bản ghi mới'
+            explanation: 'Sai. Đọc bản backup hàng ngày chỉ phản ánh trạng thái tại thời điểm sao lưu và có độ trễ lớn, không phải log-based CDC.'
+          - id: D
+            answer: 'Đọc các thay đổi đã ghi vào log giao dịch nguồn'
+            explanation: 'Đúng. Log-based CDC đọc trực tiếp WAL/binlog/redo log của CSDL nguồn để thu đủ insert, update, delete theo thứ tự commit mà không cần chạy truy vấn quét bảng.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Khi kết hợp snapshot ban đầu và CDC, cách nào hạn chế bỏ sót thay đổi xảy ra lúc chụp snapshot?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt watermark bằng giờ máy chạy sau khi chụp xong'
+            explanation: 'Sai. Dùng đồng hồ máy worker sau khi chụp xong sẽ bỏ lỡ các giao dịch đã diễn ra trong khoảng thời gian snapshot đang thực thi hoặc bị lệch giờ (clock skew).'
+          - id: B
+            answer: 'Gắn snapshot nhất quán với vị trí log để nối luồng'
+            explanation: 'Đúng. Snapshot được đọc trong một giao dịch nhất quán (consistent snapshot) gắn với tọa độ LSN/binlog offset cụ thể, rồi CDC đọc tiếp chính xác từ vị trí log đó.'
+          - id: C
+            answer: 'Bỏ các event CDC có khóa xuất hiện trong snapshot'
+            explanation: 'Sai. Nếu bỏ qua mọi event có khóa nằm trong snapshot, các bản cập nhật hoặc xóa mới xảy ra ngay sau thời điểm snapshot đối với bản ghi cũ sẽ bị mất.'
+          - id: D
+            answer: 'Đọc log từ lúc snapshot đã ghi xong vào kho đích'
+            explanation: 'Sai. Thời gian ghi snapshot vào kho đích kết thúc muộn hơn thời điểm dữ liệu được đọc ở nguồn, nên bắt đầu đọc log từ lúc này sẽ tạo khoảng trống mất dữ liệu.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Pipeline incremental nạp xong dữ liệu nhưng chưa cập nhật checkpoint thì bị dừng; quy tắc an toàn nhất là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cập nhật checkpoint ngay khi bắt đầu đọc nguồn mới'
+            explanation: 'Sai. Nếu cập nhật checkpoint trước khi ghi xong vào đích mà job bị crash giữa chừng, lần chạy sau sẽ nhảy qua phần dữ liệu chưa nạp và gây mất dữ liệu.'
+          - id: B
+            answer: 'Xóa checkpoint khi worker bị tắt đột ngột giữa batch'
+            explanation: 'Sai. Xóa checkpoint khiến pipeline mất mốc tiến độ và phải nạp lại toàn bộ lịch sử từ đầu không cần thiết.'
+          - id: C
+            answer: 'Xác nhận checkpoint sau khi ghi đích thành công'
+            explanation: 'Đúng. Chỉ ghi nhận checkpoint mới sau khi sink đã commit dữ liệu thành công (kết hợp sink idempotent khi chạy lại phần chưa commit checkpoint) để đảm bảo không mất dữ liệu.'
+          - id: D
+            answer: 'Lấy thời điểm chạy job làm checkpoint trước khi nạp'
+            explanation: 'Sai. Đặt checkpoint theo giờ bắt đầu chạy trước khi nạp xong vừa có rủi ro mất dữ liệu nếu job lỗi vừa dễ bỏ sót bản ghi có timestamp trùng hoặc trễ commit.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Nhiều bản ghi có cùng updated_at; muốn lấy incremental không bỏ sót, nên đặt bookmark thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lưu cặp updated_at và khóa duy nhất theo thứ tự'
+            explanation: 'Đúng. Dùng composite cursor `(updated_at, id)` và sắp xếp theo cặp cột này giúp phân biệt các bản ghi có cùng `updated_at`, lấy tiếp chính xác mà không bỏ sót hay lặp vô hạn.'
+          - id: B
+            answer: 'Chỉ lưu thời gian job chạy gần nhất ở máy worker'
+            explanation: 'Sai. Thời gian đồng hồ trên máy worker không đồng bộ với `updated_at` tại CSDL nguồn và không giải quyết trường hợp nhiều dòng chung timestamp.'
+          - id: C
+            answer: 'Chỉ lưu updated_at rồi truy vấn với điều kiện lớn hơn'
+            explanation: 'Sai. Nếu dùng điều kiện `updated_at > last_updated_at` và phân trang cắt giữa chừng, các bản ghi còn lại có cùng `updated_at` với phần tử biên sẽ bị bỏ sót.'
+          - id: D
+            answer: 'Lưu số lượng bản ghi đọc thay cho định danh nguồn'
+            explanation: 'Sai. Số lượng bản ghi như offset không ổn định khi dữ liệu thay đổi thứ tự hoặc bị cập nhật, không dùng làm bookmark incremental tin cậy.'
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Idempotency, Đồng bộ trạng thái và Xử lý luồng sự kiện"
+    questions:
+      - index: 0
+        question: 'Sink đồng bộ bảng khách hàng nhận sự kiện delete từ CDC; xử lý nào giữ trạng thái đích phù hợp nguồn?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đổi delete thành update timestamp của bản ghi cũ'
+            explanation: 'Sai. Chỉ cập nhật timestamp mà giữ nguyên bản ghi đang hoạt động khiến bảng đích vẫn còn khách hàng đã bị xóa ở nguồn.'
+          - id: B
+            answer: 'Chỉ phát sinh bản ghi audit mà giữ nguyên bản đích'
+            explanation: 'Sai. Nếu không xóa hoặc đánh dấu đã xóa trên bảng đích thì trạng thái hiện hành của bảng khách hàng ở đích bị sai lệch so với nguồn.'
+          - id: C
+            answer: 'Áp dụng xóa hoặc cờ xóa tương ứng tại bảng đích'
+            explanation: 'Đúng. Sink cần thực hiện hard delete hoặc soft delete (cập nhật cờ `is_deleted` và thời điểm xóa) tại đích để phản ánh đúng việc bản ghi không còn hiệu lực ở nguồn.'
+          - id: D
+            answer: 'Chuyển delete thành insert mới với khóa hiện tại'
+            explanation: 'Sai. Biến thao tác xóa thành insert mới vừa sai ngữ nghĩa nghiệp vụ vừa có thể gây lỗi trùng khóa chính tại đích.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Một connector có ngữ nghĩa at-least-once, vì sao sink cần thiết kế idempotent?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Việc tăng số consumer sẽ làm các sự kiện trùng biến mất'
+            explanation: 'Sai. Tăng số consumer chỉ chia sẻ partition để tăng thông lượng chứ không tự loại bỏ các sự kiện bị gửi lại.'
+          - id: B
+            answer: 'Checkpoint của connector tự loại bỏ trùng ở mọi kho'
+            explanation: 'Sai. Cơ chế at-least-once có thể phát lại các sự kiện từ checkpoint gần nhất sau sự cố, nên kho đích vẫn nhận bản ghi lặp lại.'
+          - id: C
+            answer: 'Một sự kiện có thể gửi lại nên ghi lặp phải an toàn'
+            explanation: 'Đúng. Với at-least-once delivery, một bản ghi có thể được chuyển tới sink hơn một lần khi retry hoặc phục hồi; sink idempotent đảm bảo ghi lặp nhiều lần vẫn cho cùng một trạng thái cuối.'
+          - id: D
+            answer: 'Mọi sự kiện đều đến đúng một lần theo thứ tự toàn cục'
+            explanation: 'Sai. Ngữ nghĩa at-least-once không đảm bảo gửi đúng một lần (exactly-once) và cũng không tự đảm bảo thứ tự toàn cục giữa nhiều partition.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Nạp lại sự kiện cập nhật khách hàng nhiều lần; thiết kế nào phù hợp để hạn chế tạo bản ghi trùng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Upsert theo khóa nghiệp vụ cùng phiên bản từ nguồn'
+            explanation: 'Đúng. Dùng khóa nghiệp vụ làm định danh duy nhất khi `MERGE`/`UPSERT`, kèm kiểm tra phiên bản hoặc sequence từ nguồn, giúp nạp lặp vẫn chỉ cập nhật đúng một thực thể.'
+          - id: B
+            answer: 'Insert thêm dòng với ID tự tăng mỗi khi nhận event'
+            explanation: 'Sai. Insert liên tục với ID tự tăng tạo ra nhiều bản sao cho cùng một khách hàng mỗi lần sự kiện được phát lại.'
+          - id: C
+            answer: 'Gắn UUID ngẫu nhiên mới cho từng lần ghi lại event'
+            explanation: 'Sai. Sinh UUID mới ở mỗi lần ghi khiến hệ thống đích không thể nhận diện hai lần nạp là cùng một sự kiện hay cùng một thực thể.'
+          - id: D
+            answer: 'Chọn bản ghi có giờ xử lý mới hơn làm bản có hiệu lực'
+            explanation: 'Sai. Giờ xử lý (processing time) khi phát lại sự kiện cũ sẽ mới hơn giờ xử lý trước đó, dẫn tới nguy cơ lấy dữ liệu cũ đè dữ liệu mới.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Muốn tránh kết quả ghi trùng khi consumer crash giữa ghi sink và commit offset, cần cơ chế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tiến offset trước khi ghi để tránh nhận event lần nữa'
+            explanation: 'Sai. Commit offset trước khi ghi vào sink sẽ khiến dữ liệu bị mất vĩnh viễn nếu consumer chết ngay trước khi ghi xong.'
+          - id: B
+            answer: 'Phối hợp checkpoint với sink transaction hoặc idempotent'
+            explanation: 'Đúng. Lưu offset/checkpoint trong cùng transaction với dữ liệu đích hoặc dùng sink idempotent theo khóa + phiên bản giúp lần chạy lại không tạo hiệu ứng trùng lặp.'
+          - id: C
+            answer: 'Tăng concurrency consumer để bù lại các lần đọc lặp'
+            explanation: 'Sai. Tăng số lượng consumer chạy song song không giải quyết vấn đề không nguyên tử giữa ghi sink và commit offset.'
+          - id: D
+            answer: 'Chỉ bật tính năng chống trùng tại broker là đủ cho sink'
+            explanation: 'Sai. Idempotent producer ở broker chỉ chống trùng khi ghi vào broker, không ngăn được việc consumer đọc lại và ghi trùng xuống kho đích ngoài broker.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Sự kiện cảm biến đến trễ 20 phút; muốn tính theo lúc đo thực tế, loại thời gian nào cần dùng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Processing time khi worker bắt đầu xử lý sự kiện'
+            explanation: 'Sai. Processing time là thời điểm đồng hồ máy xử lý nhận và tính toán sự kiện, bị lệch 20 phút so với thời điểm cảm biến đo thực tế.'
+          - id: B
+            answer: 'Event time lấy từ lúc sự kiện được tạo tại nguồn'
+            explanation: 'Đúng. Event time là timestamp gắn trực tiếp vào sự kiện tại thời điểm thiết bị cảm biến ghi nhận phép đo, giữ nguyên tính đúng đắn bất chấp độ trễ truyền tải.'
+          - id: C
+            answer: 'Ingestion time khi hệ thống đích ghi dữ liệu vào kho'
+            explanation: 'Sai. Ingestion time phản ánh lúc hệ thống trung gian hoặc kho đích tiếp nhận bản ghi, không phải thời điểm đo vật lý tại cảm biến.'
+          - id: D
+            answer: 'Deployment time của phiên bản worker đang nhận sự kiện'
+            explanation: 'Sai. Thời điểm triển khai phiên bản worker là thông tin vận hành phần mềm, không liên quan đến trục thời gian của dữ liệu sự kiện.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Một event đến sau watermark đã đóng cửa sổ tổng hợp; cơ chế nào xử lý được dữ liệu muộn?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cho phép late update hoặc ghi sang luồng xử lý bù'
+            explanation: 'Đúng. Các stream engine hỗ trợ `allowed lateness` để cập nhật lại kết quả cửa sổ còn giữ state hoặc chuyển event quá hạn sang side output/luồng xử lý bù riêng.'
+          - id: B
+            answer: 'Gán event time bằng processing time khi nhận muộn'
+            explanation: 'Sai. Ghi đè event time bằng processing time làm sai lệch thống kê theo thời gian thực tế, đẩy sự kiện của quá khứ vào cửa sổ hiện tại.'
+          - id: C
+            answer: 'Reset toàn bộ checkpoint mỗi khi phát hiện event trễ'
+            explanation: 'Sai. Reset toàn bộ checkpoint khi gặp event trễ sẽ buộc pipeline chạy lại toàn bộ lịch sử liên tục và làm đình trệ hệ thống.'
+          - id: D
+            answer: 'Tăng số partition để cửa sổ cũ tự mở lại khi có dữ liệu'
+            explanation: 'Sai. Số partition chỉ phục vụ chia tải song song, không có cơ chế giữ state hay mở lại các cửa sổ thời gian đã bị watermark đóng.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Yêu cầu tổng hợp mỗi sự kiện vào đúng một khoảng 10 phút không chồng lấp; dùng loại window nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Session window với khoảng im lặng 10 phút'
+            explanation: 'Sai. Session window có độ dài linh hoạt dựa trên khoảng nghỉ giữa các sự kiện của một thực thể, không phải các khung giờ 10 phút cố định.'
+          - id: B
+            answer: 'Global window gom toàn bộ event của một luồng'
+            explanation: 'Sai. Global window gộp mọi sự kiện cùng khóa vào một cửa sổ chung duy nhất, không chia theo từng khoảng 10 phút.'
+          - id: C
+            answer: 'Tumbling window 10 phút theo event time'
+            explanation: 'Đúng. Tumbling window chia trục thời gian thành các khoảng cố định kế tiếp nhau (ví dụ `[00:00, 00:10)`, `[00:10, 00:20)`), đảm bảo mỗi sự kiện thuộc về đúng một cửa sổ không chồng lấp.'
+          - id: D
+            answer: 'Sliding window 10 phút bước trượt 1 phút'
+            explanation: 'Sai. Sliding window với kích thước 10 phút và bước trượt 1 phút tạo ra các cửa sổ chồng lấp nhau, khiến một sự kiện bị tính vào 10 cửa sổ khác nhau.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Sự kiện cập nhật cùng customer_id phải được xử lý theo thứ tự ở Kafka; nên chọn partition key nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng số lần retry của message để quyết định partition'
+            explanation: 'Sai. Số lần retry thay đổi giữa các lần gửi lại nên các cập nhật của cùng một khách hàng có thể rơi vào các partition khác nhau và mất thứ tự.'
+          - id: B
+            answer: 'Dùng UUID ngẫu nhiên làm key để phân tải đều event'
+            explanation: 'Sai. Key ngẫu nhiên phân tán các event của cùng `customer_id` sang nhiều partition, khiến consumer không thể đảm bảo thứ tự xử lý cho khách hàng đó.'
+          - id: C
+            answer: 'Dùng thời gian xử lý worker làm key cho mọi message'
+            explanation: 'Sai. Dùng thời gian xử lý chung khiến toàn bộ thông điệp cùng thời điểm dồn vào một partition hoặc tách rời event của cùng khách hàng qua các khoảng thời gian khác nhau.'
+          - id: D
+            answer: 'Dùng customer_id làm key để giữ thứ tự trong partition'
+            explanation: 'Đúng. Kafka đảm bảo thứ tự ghi và đọc trong phạm vi một partition; chọn `customer_id` làm partition key đưa mọi sự kiện của cùng khách hàng vào đúng một partition theo thứ tự.'
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Quản lý Schema, Chất lượng dữ liệu, Đối soát và Nạp bù"
+    questions:
+      - index: 0
+        question: 'Nguồn bổ sung một trường nullable mà client cũ không dùng; cách quản lý schema nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thay kiểu dữ liệu cột cũ mà không kiểm tra downstream'
+            explanation: 'Sai. Thay đổi kiểu dữ liệu của cột sẵn có là thay đổi phá vỡ tương thích (breaking change), có thể làm lỗi bước giải mã hoặc transform ở downstream.'
+          - id: B
+            answer: 'Đổi khóa chính từ chuỗi sang object trong cùng schema'
+            explanation: 'Sai. Đổi cấu trúc khóa chính phá vỡ hợp đồng dữ liệu với mọi consumer và bảng đích đang phụ thuộc vào khóa đó.'
+          - id: C
+            answer: 'Thêm trường tùy chọn theo quy tắc tương thích schema'
+            explanation: 'Đúng. Bổ sung một trường mới ở dạng optional/nullable (kèm giá trị mặc định nếu cần) tuân thủ tương thích ngược/tiến trong Schema Registry, giúp consumer cũ vẫn đọc bình thường.'
+          - id: D
+            answer: 'Xóa trường bắt buộc trước khi cập nhật các consumer'
+            explanation: 'Sai. Xóa một trường đang được consumer kỳ vọng là bắt buộc sẽ gây lỗi đọc hoặc thiếu dữ liệu ở các hệ thống đích chưa nâng cấp.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Cần đổi tên trường amount đang được nhiều consumer sử dụng; cách phát hành nào giảm rủi ro nhất?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Sửa producer trước rồi đợi consumer tự phát hiện tên mới'
+            explanation: 'Sai. Nếu xóa tên trường cũ ngay ở producer trước khi consumer kịp sửa code, toàn bộ consumer đang đọc `amount` sẽ hỏng ngay lập tức.'
+          - id: B
+            answer: 'Hỗ trợ cả tên cũ và mới trong một giai đoạn chuyển tiếp'
+            explanation: 'Đúng. Áp dụng chiến lược expand-and-contract: xuất đồng thời cả trường cũ và trường mới trong giai đoạn chuyển tiếp để các consumer nâng cấp dần rồi mới loại bỏ tên cũ.'
+          - id: C
+            answer: 'Chỉ sửa mapping ở sink mà không thông báo consumer khác'
+            explanation: 'Sai. Chỉ sửa ở một sink riêng lẻ không giúp các consumer khác tiếp tục hoạt động an toàn khi producer thay đổi schema nguồn.'
+          - id: D
+            answer: 'Đổi tên trực tiếp và giữ nguyên schema version của luồng'
+            explanation: 'Sai. Thay đổi tên trường trực tiếp mà không tăng version hoặc không hỗ trợ song song vừa phá vỡ tương thích vừa gây nhầm lẫn trong quản lý schema.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Cột customer_id là bắt buộc nhưng một số hàng nguồn để trống; cách nạp phù hợp khi có quy tắc quarantine?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Xóa cả batch và bỏ mọi bản ghi kiểm tra lỗi'
+            explanation: 'Sai. Xóa toàn bộ batch làm mất cả những bản ghi hợp lệ và xóa dấu vết điều tra nguyên nhân lỗi từ nguồn.'
+          - id: B
+            answer: 'Tạo customer_id ngẫu nhiên rồi cho qua validation'
+            explanation: 'Sai. Tự bịa `customer_id` giả tạo làm sai lệch dữ liệu nghiệp vụ, hỏng tính toàn vẹn tham chiếu và làm sai báo cáo.'
+          - id: C
+            answer: 'Nạp cả dòng lỗi vào bảng chính rồi xử lý sau'
+            explanation: 'Sai. Đưa bản ghi thiếu khóa bắt buộc vào bảng chính làm ô nhiễm dữ liệu đích và có thể gây lỗi cho các truy vấn hoặc dashboard đang dùng bảng này.'
+          - id: D
+            answer: 'Cách ly dòng lỗi kèm lý do để xử lý và phát lại'
+            explanation: 'Đúng. Mô hình quarantine định tuyến các bản ghi vi phạm chất lượng sang bảng/topic cách ly kèm mã lỗi và metadata nguồn, trong khi vẫn cho các bản ghi hợp lệ đi tiếp.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Tổng số dòng nguồn và đích bằng nhau nhưng dữ liệu vẫn có thể sai; cách đối soát nào mạnh hơn?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đọc mã thoát job để xác nhận mọi giá trị đều đúng'
+            explanation: 'Sai. Job kết thúc với exit code 0 chỉ cho biết chương trình không bị crash, không chứng minh giá trị từng cột giữa nguồn và đích khớp nhau.'
+          - id: B
+            answer: 'So khóa và checksum nội dung theo phạm vi đối soát'
+            explanation: 'Đúng. Đối chiếu tập khóa chính cùng hàm băm/checksum giá trị các cột (hoặc tổng giá trị nghiệp vụ như `SUM(amount)`) phát hiện được sai lệch nội dung, thiếu khóa hoặc tráo đổi dòng dù tổng số dòng bằng nhau.'
+          - id: C
+            answer: 'Đo tốc độ xử lý rồi suy ra dữ liệu đã khớp nhau'
+            explanation: 'Sai. Tốc độ xử lý (throughput) là chỉ số hiệu năng, không thể dùng để kiểm chứng tính toàn vẹn hay chính xác của nội dung dữ liệu.'
+          - id: D
+            answer: 'Dùng tổng số dòng làm tiêu chí duy nhất cho batch'
+            explanation: 'Sai. Chỉ đếm tổng số dòng (row count) không phát hiện được trường hợp 1 dòng bị lặp và 1 dòng khác bị mất, hoặc sai giá trị trong cột.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Muốn phát hiện cùng một hóa đơn bị nạp nhiều lần vào bảng đích, phép kiểm tra nào trực tiếp nhất?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đo độ trễ trung bình giữa hai lần nạp dữ liệu'
+            explanation: 'Sai. Độ trễ giữa hai lần chạy job chỉ phản ánh lịch trình hoặc thời gian trễ pipeline, không cho biết bảng đích có bị trùng hóa đơn hay không.'
+          - id: B
+            answer: 'Đếm trùng theo khóa nghiệp vụ của hóa đơn ở đích'
+            explanation: 'Đúng. Truy vấn kiểm tra tính duy nhất trên khóa nghiệp vụ (ví dụ `GROUP BY invoice_id HAVING COUNT(*) > 1`) phát hiện trực tiếp các hóa đơn bị ghi lặp.'
+          - id: C
+            answer: 'So tốc độ đọc từ nguồn với tốc độ ghi ra kho'
+            explanation: 'Sai. Chênh lệch tốc độ đọc và ghi chỉ phản ánh thông lượng xử lý, không xác định được sự tồn tại của bản ghi trùng lặp.'
+          - id: D
+            answer: 'Kiểm tra số partition đang hoạt động trong broker'
+            explanation: 'Sai. Số partition của message broker là cấu hình hạ tầng luồng dữ liệu, không phản ánh dữ liệu thực tế đã được ghi vào bảng đích.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Kho phân tích cần giữ lịch sử thay đổi địa chỉ khách hàng; mô hình SCD nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Xóa phiên bản cũ sau khi ghi giá trị địa chỉ mới'
+            explanation: 'Sai. Xóa bản ghi cũ làm mất hoàn toàn lịch sử thay đổi địa chỉ theo thời gian cho các báo cáo phân tích quá khứ.'
+          - id: B
+            answer: 'SCD Type 1 ghi đè để chỉ giữ trạng thái mới nhất'
+            explanation: 'Sai. SCD Type 1 ghi đè trực tiếp giá trị mới lên dòng cũ nên không lưu lại lịch sử địa chỉ trước đây của khách hàng.'
+          - id: C
+            answer: 'SCD Type 2 tạo phiên bản có khoảng thời gian hiệu lực'
+            explanation: 'Đúng. SCD Type 2 đóng bản ghi địa chỉ cũ bằng `effective_to` (và cờ hiện hành) rồi chèn dòng phiên bản mới với `effective_from`, giúp truy vấn chính xác lịch sử tại mọi thời điểm.'
+          - id: D
+            answer: 'Dùng partition mới cho mỗi lần chạy job nhập liệu'
+            explanation: 'Sai. Tạo partition vật lý mới theo mỗi lần chạy job chỉ sao lưu ảnh chụp rời rạc chứ không phải mô hình chuẩn hóa chiều biến đổi chậm theo thực thể khách hàng.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Event CDC đến không đúng thứ tự vì retry; quy tắc nào tránh bản ghi cũ ghi đè bản mới?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ưu tiên event được gửi lặp lại nhiều lần hơn'
+            explanation: 'Sai. Số lần retry của một event không liên quan đến tính mới cũ của dữ liệu; event cũ hoàn toàn có thể bị retry nhiều lần hơn event mới.'
+          - id: B
+            answer: 'Lấy event từ worker có độ trễ mạng thấp nhất'
+            explanation: 'Sai. Độ trễ mạng của worker không xác định thứ tự phát sinh giao dịch tại CSDL nguồn.'
+          - id: C
+            answer: 'Ghi theo thời điểm event tới sink gần nhất'
+            explanation: 'Sai. Ghi mù quáng theo thứ tự tới sink (last-write-wins theo arrival time) sẽ khiến event cũ đến muộn ghi đè lên trạng thái mới hơn.'
+          - id: D
+            answer: 'So phiên bản hoặc sequence nguồn trước khi upsert'
+            explanation: 'Đúng. So sánh số phiên bản nghiệp vụ, LSN hoặc commit timestamp từ nguồn và chỉ áp dụng cập nhật khi phiên bản mới lớn hơn phiên bản đang lưu ở đích giúp chống ghi đè ngược.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Phải nạp bù dữ liệu thiếu trong 2 giờ mà không tạo bản ghi trùng; cách thực hiện nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chạy lại toàn bộ lịch sử bằng thao tác insert thuần'
+            explanation: 'Sai. Chạy lại toàn bộ lịch sử bằng `INSERT` thuần không kiểm tra khóa sẽ nhân đôi hàng loạt dữ liệu đã có ở đích và tốn thời gian xử lý.'
+          - id: B
+            answer: 'Phát lại khoảng dữ liệu xác định qua sink idempotent'
+            explanation: 'Đúng. Giới hạn phạm vi nạp bù đúng khung 2 giờ bị thiếu và ghi qua sink hỗ trợ idempotency/upsert giúp bổ sung phần thiếu mà không tạo trùng các bản ghi đã tồn tại.'
+          - id: C
+            answer: 'Đổi toàn bộ khóa đích rồi phát lại từng bản ghi'
+            explanation: 'Sai. Đổi khóa đích phá vỡ khả năng đối chiếu bản ghi cũ-mới và chắc chắn tạo ra các bản ghi trùng lặp dưới khóa khác.'
+          - id: D
+            answer: 'Lấy giờ hiện tại làm checkpoint và chạy lại job'
+            explanation: 'Sai. Đặt checkpoint là giờ hiện tại sẽ bỏ qua hoàn toàn khoảng 2 giờ dữ liệu quá khứ đang cần nạp bù.'
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Xử lý lỗi, Bảo mật, Lineage, Giám sát và Phục hồi"
+    questions:
+      - index: 0
+        question: 'Một message luôn gây lỗi parse, làm consumer dừng tại cùng offset; cần xử lý thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tăng số replica consumer để lỗi parse biến mất'
+            explanation: 'Sai. Lỗi dữ liệu sai định dạng (poison pill) mang tính tất định, dù chuyển sang replica consumer nào vẫn thất bại như cũ.'
+          - id: B
+            answer: 'Retry vô hạn trên cùng offset cho đến khi hết lỗi'
+            explanation: 'Sai. Retry vô hạn một lỗi không thể tự phục hồi sẽ làm tắc nghẽn hoàn toàn partition đó (head-of-line blocking) đối với mọi message hợp lệ phía sau.'
+          - id: C
+            answer: 'Commit offset rồi xóa event mà không lưu bằng chứng'
+            explanation: 'Sai. Bỏ qua và xóa luôn message lỗi khiến dữ liệu bị mất âm thầm và không có thông tin để khắc phục hay phát lại.'
+          - id: D
+            answer: 'Retry hữu hạn rồi chuyển DLQ kèm ngữ cảnh lỗi'
+            explanation: 'Đúng. Thử lại có giới hạn (nếu nghi ngờ lỗi tạm thời), sau đó đưa message hỏng vào Dead Letter Queue kèm payload, topic/offset và stacktrace lỗi để điều tra rồi mới tiến offset.'
+        correctAnswerId: D
+      - index: 1
+        question: 'API nguồn trả HTTP 429 kèm Retry-After trong lúc trích xuất; chiến lược retry phù hợp là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gửi lại lập tức bằng nhiều worker để tăng throughput'
+            explanation: 'Sai. Đẩy thêm nhiều request đồng thời khi đang bị giới hạn tốc độ sẽ tiếp tục nhận HTTP 429 và có thể khiến API nguồn khóa token hoặc IP.'
+          - id: B
+            answer: 'Reset checkpoint về đầu bảng mỗi khi gặp giới hạn'
+            explanation: 'Sai. Reset checkpoint về đầu làm pipeline phải gọi lại những trang đã trích xuất thành công, gây lãng phí quota API nghiêm trọng hơn.'
+          - id: C
+            answer: 'Tuân theo Retry-After và backoff có jitter, giới hạn'
+            explanation: 'Đúng. Tôn trọng thời gian chờ trong header `Retry-After`, kết hợp exponential backoff có jitter và giới hạn số lần thử lại giúp tránh dội bão request (thundering herd) lên API nguồn.'
+          - id: D
+            answer: 'Đổi token mỗi lần retry nhằm bỏ qua quota của nguồn'
+            explanation: 'Sai. Lách giới hạn quota bằng cách xoay vòng token vi phạm chính sách sử dụng API nguồn và không xử lý đúng bản chất áp lực tải.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Pipeline đọc thông tin đăng nhập từ nhiều connector; cách quản lý credential nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng một tài khoản tích hợp toàn quyền trên mọi nguồn'
+            explanation: 'Sai. Dùng chung một tài khoản siêu quyền (super-admin) vi phạm nguyên tắc đặc quyền tối thiểu, mở rộng phạm vi thiệt hại nếu lộ credential.'
+          - id: B
+            answer: 'Mã hóa mật khẩu trong file cấu hình thuộc repository'
+            explanation: 'Sai. Đưa mật khẩu (kể cả đã mã hóa hoặc che sơ sài) vào Git repository vẫn tiềm ẩn nguy cơ lộ khóa giải mã và khó xoay vòng credential.'
+          - id: C
+            answer: 'Chia sẻ một biến môi trường có token cho mọi connector'
+            explanation: 'Sai. Dùng chung một token cho mọi connector khiến không thể thu hồi riêng từng nguồn và vi phạm tách biệt quyền truy cập.'
+          - id: D
+            answer: 'Lưu trong secret manager và cấp quyền theo nhiệm vụ'
+            explanation: 'Đúng. Lưu trữ bí mật trong secret manager chuyên dụng (có kiểm soát truy cập, audit log và hỗ trợ rotation) đồng thời cấp tài khoản riêng theo nguyên tắc least privilege cho từng connector.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Nguồn có PII nhưng kho đích chỉ cần thống kê vùng; thiết kế extraction nào giảm rủi ro?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ lấy trường cần dùng và ẩn danh dữ liệu nhạy cảm'
+            explanation: 'Đúng. Áp dụng nguyên tắc data minimization ngay từ bước trích xuất: loại bỏ các cột định danh cá nhân (PII) không cần thiết và băm/ẩn danh trước khi đưa vào kho đích.'
+          - id: B
+            answer: 'Sao chép PII đầy đủ để dễ đối soát khi cần sửa lỗi'
+            explanation: 'Sai. Lưu trữ bản sao PII không cần thiết ở kho phân tích làm tăng diện tích tấn công và rủi ro vi phạm quy định bảo vệ dữ liệu cá nhân.'
+          - id: C
+            answer: 'Ghi payload chứa PII vào log của từng job đồng bộ'
+            explanation: 'Sai. Ghi dữ liệu nhạy cảm ra file log khiến PII bị phơi bày ở hệ thống thu thập log vốn thường không có cơ chế bảo vệ chặt bằng kho dữ liệu.'
+          - id: D
+            answer: 'Lưu bản raw không phân quyền để tiện tái xử lý dữ liệu'
+            explanation: 'Sai. Vùng dữ liệu raw chứa PII mà không có phân quyền và mã hóa sẽ tạo lỗ hổng rò rỉ dữ liệu nghiêm trọng.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Khi một KPI sai, cần truy ra nguồn và bước biến đổi tạo nên KPI; hệ thống cần lưu gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Data lineage thể hiện nguồn, phép biến đổi và đích'
+            explanation: 'Đúng. Data lineage ghi nhận đồ thị nguồn gốc dữ liệu từ bảng/API đầu vào, qua từng job/phép biến đổi trung gian đến bảng và chỉ số KPI cuối cùng.'
+          - id: B
+            answer: 'Log truy vấn cuối và thời gian chạy mỗi job định kỳ'
+            explanation: 'Sai. Chỉ có log thời gian chạy hoặc truy vấn cuối không thể hiện đầy đủ mối liên kết phụ thuộc cột/bảng qua nhiều tầng biến đổi.'
+          - id: C
+            answer: 'Ảnh chụp schema kho dữ liệu vào cuối mỗi ngày'
+            explanation: 'Sai. Snapshot schema chỉ cho biết cấu trúc cột của bảng tại kho đích, không mô tả dữ liệu đến từ nguồn nào và đã qua logic tính toán gì.'
+          - id: D
+            answer: 'Bảng phân quyền kết nối giữa nguồn và từng worker'
+            explanation: 'Sai. Bảng phân quyền chỉ quản lý quyền truy cập hạ tầng, không theo dõi đường đi và phép biến đổi của dữ liệu.'
+        correctAnswerId: A
+      - index: 5
+        question: 'SLA yêu cầu dữ liệu đơn hàng xuất hiện trong kho sau không quá 5 phút; metric nào đo trực tiếp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Số bản ghi còn chờ trong hàng đợi của worker'
+            explanation: 'Sai. Độ dài hàng đợi phản ánh lượng tồn đọng nhưng không trực tiếp quy đổi ra độ trễ thời gian thực (tính bằng phút) từ khi phát sinh giao dịch.'
+          - id: B
+            answer: 'Thời lượng chạy batch gần nhất của từng nguồn'
+            explanation: 'Sai. Một job chạy nhanh (ví dụ 30 giây) nhưng chạy 1 tiếng một lần vẫn vi phạm SLA độ mới dữ liệu 5 phút.'
+          - id: C
+            answer: 'Tỷ lệ job theo lịch kết thúc thành công mỗi ngày'
+            explanation: 'Sai. Tỷ lệ job thành công chỉ cho biết job không lỗi chứ không đo được liệu dữ liệu có kịp xuất hiện trong kho dưới 5 phút hay không.'
+          - id: D
+            answer: 'Độ trễ từ cập nhật nguồn tới khi kho có dữ liệu'
+            explanation: 'Đúng. Chỉ số data freshness / end-to-end latency (thời điểm ghi xong tại đích trừ thời điểm phát sinh sự kiện ở nguồn) đo trực tiếp mức độ đáp ứng SLA 5 phút.'
+        correctAnswerId: D
+      - index: 6
+        question: 'CDC lag tăng liên tục dù nguồn vẫn phát event đều; nên đo nhóm tín hiệu nào để tìm nghẽn?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Consumer lag, throughput từng bước và latency sink'
+            explanation: 'Đúng. Theo dõi độ trễ đọc (consumer lag), thông lượng vào/ra ở từng chặng biến đổi và thời gian ghi của sink giúp định vị chính xác khâu nào đang bị chậm hoặc tắc.'
+          - id: B
+            answer: 'Số bản ghi tại nguồn, kích thước schema và RAM broker'
+            explanation: 'Sai. Các thông số tĩnh như tổng số dòng nguồn hay kích thước schema không chỉ ra bước xử lý nào đang bị tụt thông lượng trong luồng CDC.'
+          - id: C
+            answer: 'Số worker hoạt động, số slot scheduler và giờ chạy'
+            explanation: 'Sai. Chỉ nhìn thông số lịch lập lịch hay số worker mà không đo lag và tốc độ xử lý từng chặng thì không tìm được điểm nghẽn thực sự.'
+          - id: D
+            answer: 'Dung lượng file staging, số lần rotate log và số batch'
+            explanation: 'Sai. Các chỉ số tệp tin cục bộ không phản ánh trực tiếp trạng thái tồn đọng theo partition hay thời gian phản hồi khi ghi vào sink.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Worker chết sau khi sink đã ghi một phần batch; cách phục hồi nào đáng tin cậy?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Phát lại batch bằng insert mới mà không kiểm tra khóa'
+            explanation: 'Sai. Chạy lại bằng `INSERT` thuần trên phần batch đã ghi một phần sẽ tạo bản ghi trùng lặp cho những dòng đã được ghi trước khi crash.'
+          - id: B
+            answer: 'Khôi phục từ checkpoint bền vững với sink idempotent'
+            explanation: 'Đúng. Đọc lại từ checkpoint bền vững trước khi sự cố xảy ra (vì batch chưa hoàn tất nên checkpoint chưa tiến) và ghi qua sink idempotent giúp phần đã ghi an toàn và phần thiếu được nạp bù đủ.'
+          - id: C
+            answer: 'Bắt đầu từ thời điểm worker khởi động lại lần tiếp'
+            explanation: 'Sai. Bỏ qua khoảng dữ liệu giữa thời điểm bắt đầu batch dở dang và lúc worker khởi động lại sẽ gây mất mát dữ liệu vĩnh viễn.'
+          - id: D
+            answer: 'Bật auto-commit offset ngay khi nhận một batch mới'
+            explanation: 'Sai. Auto-commit offset khi mới đọc batch vào bộ nhớ sẽ đánh dấu đã xử lý ngay cả khi worker chết trước khi ghi xuống sink.'
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Chuẩn hóa, Trích xuất phân trang, Nạp nguyên tử và Kiểm thử"
+    questions:
+      - index: 0
+        question: 'Job nạp một bảng phân tích không được để người đọc thấy dữ liệu nửa chừng; phương án nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đổi giờ chạy job để ít người truy cập trong lúc nạp'
+            explanation: 'Sai. Chuyển giờ chạy chỉ giảm xác suất trùng người dùng chứ không đảm bảo tính nguyên tử (atomicity); bất kỳ truy vấn nào chạy đúng lúc nạp vẫn thấy dữ liệu dở dang.'
+          - id: B
+            answer: 'Ghi trực tiếp từng dòng rồi cập nhật dashboard liên tục'
+            explanation: 'Sai. Ghi từng dòng trực tiếp lên bảng đích đang phục vụ truy vấn khiến người đọc thấy trạng thái chưa đồng bộ giữa các phần của batch.'
+          - id: C
+            answer: 'Chia dữ liệu thành nhiều file rồi công bố từng phần'
+            explanation: 'Sai. Công bố từng phần vẫn làm các truy vấn đọc giữa chừng nhận được tập kết quả thiếu hụt.'
+          - id: D
+            answer: 'Nạp vào staging và publish atomically sau kiểm tra'
+            explanation: 'Đúng. Nạp toàn bộ vào bảng/partition staging, chạy kiểm tra chất lượng rồi hoán đổi bảng hoặc commit transaction một lần (atomic swap/publish) giúp người đọc chỉ thấy trạng thái hoàn chỉnh.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Nguồn lưu thời gian có timezone khác kho đích; cách chuyển đổi nào giúp phép join chính xác?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuẩn hóa timezone theo quy tắc trước khi đối chiếu'
+            explanation: 'Đúng. Chuyển đổi mọi mốc thời gian về một múi giờ chuẩn thống nhất (thường là UTC) kèm thông tin offset gốc trước khi lưu và thực hiện phép join.'
+          - id: B
+            answer: 'Bỏ phần timezone trong chuỗi timestamp trước khi ghi'
+            explanation: 'Sai. Cắt bỏ thông tin múi giờ khiến các mốc thời gian từ nhiều vùng địa lý bị hiểu nhầm là cùng một múi giờ và sai lệch hàng giờ khi đối chiếu.'
+          - id: C
+            answer: 'Dùng thời điểm load thay thế thời điểm giao dịch nguồn'
+            explanation: 'Sai. Thay thế thời điểm giao dịch nghiệp vụ bằng giờ nạp dữ liệu làm sai lệch hoàn toàn mốc thời gian thực tế để join sự kiện.'
+          - id: D
+            answer: 'Dùng giờ địa phương của worker cho mọi event nhập vào'
+            explanation: 'Sai. Gán giờ địa phương của máy worker phụ thuộc vào cấu hình hạ tầng nơi chạy job, dễ gây lệch giờ (nhất là khi có Daylight Saving Time hoặc chạy đa vùng).'
+        correctAnswerId: A
+      - index: 2
+        question: 'Join hai luồng event có thể đến lệch nhau vài phút; việc quản lý state nào là cần thiết?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Xóa state ngay khi thấy bản ghi đầu tiên của khóa'
+            explanation: 'Sai. Nếu xóa state ngay khi sự kiện đầu tiên vừa tới, sự kiện ghép cặp từ luồng còn lại đến sau vài phút sẽ không còn dữ liệu để join.'
+          - id: B
+            answer: 'Giữ mọi state vĩnh viễn dù dữ liệu có giới hạn thời gian'
+            explanation: 'Sai. Giữ state vô thời hạn khiến bộ nhớ hoặc đĩa lưu trữ state phình to không kiểm soát đến khi tràn hệ thống (OOM/disk full).'
+          - id: C
+            answer: 'Giữ state đủ lâu và xử lý trường hợp event đến trễ'
+            explanation: 'Đúng. Thiết lập cửa sổ join và TTL state phù hợp theo độ lệch tối đa dự kiến, kết hợp cơ chế xử lý sự kiện đến trễ (late arrival) để vừa ghép đúng vừa giải phóng state đúng hạn.'
+          - id: D
+            answer: 'Bỏ event time và join tất cả theo giờ nhận của worker'
+            explanation: 'Sai. Dùng giờ nhận của worker thay cho event time không ghép đúng các sự kiện thuộc cùng ngữ cảnh thời gian khi hai luồng có độ trễ mạng khác nhau.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Bảng danh mục nhỏ, thiếu CDC, thay đổi ít và có thể nạp lại theo ngày; cách tích hợp nào hợp lý?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Full snapshot batch với so sánh và đối soát ở đích'
+            explanation: 'Đúng. Với bảng nhỏ ít biến đổi và không có CDC, chụp full snapshot theo ngày rồi so sánh diff/upsert và đối soát tại đích là phương án đơn giản, tin cậy và chi phí thấp.'
+          - id: B
+            answer: 'Dùng log-based CDC dù nguồn không xuất transaction log'
+            explanation: 'Sai. Log-based CDC không thể triển khai nếu hệ thống nguồn không cung cấp quyền đọc hoặc không xuất transaction log.'
+          - id: C
+            answer: 'Chọn incremental theo một cột không ghi nhận thay đổi'
+            explanation: 'Sai. Chạy incremental dựa trên cột không cập nhật khi sửa đổi (như `created_at`) sẽ bỏ sót toàn bộ các bản ghi bị cập nhật hoặc xóa.'
+          - id: D
+            answer: 'Stream sự kiện theo giây dù nguồn chỉ cho tải CSV'
+            explanation: 'Sai. Hệ thống nguồn chỉ xuất file CSV định kỳ thì không có luồng sự kiện thời gian thực để stream theo từng giây.'
+        correctAnswerId: A
+      - index: 4
+        question: 'API nguồn trả next_cursor trong phân trang; để trích xuất đủ dữ liệu, worker nên làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Theo next_cursor và lưu checkpoint sau khi nạp trang'
+            explanation: 'Đúng. Lặp gọi tiếp bằng giá trị `next_cursor` do API trả về cho đến khi hết trang, và chỉ cập nhật checkpoint cursor sau khi dữ liệu của trang hiện tại đã được lưu an toàn.'
+          - id: B
+            answer: 'Dừng ở trang đầu khi server trả HTTP status 200'
+            explanation: 'Sai. HTTP 200 chỉ báo yêu cầu trang hiện tại thành công; nếu dừng lại sẽ bỏ sót toàn bộ các trang dữ liệu phía sau `next_cursor`.'
+          - id: C
+            answer: 'Cập nhật cursor trước khi dữ liệu trang được lưu xong'
+            explanation: 'Sai. Lưu cursor mới trước khi ghi xong dữ liệu trang khiến lần chạy phục hồi sau sự cố nhảy qua trang chưa kịp nạp.'
+          - id: D
+            answer: 'Tăng offset cố định thay cho token trả từ server'
+            explanation: 'Sai. Khi API dùng cursor-based pagination, tự đoán hoặc cộng offset cố định không tương thích với giao thức API và có thể làm bỏ sót hoặc lặp trang.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Hai hệ thống cùng gửi customer_id nhưng namespace của ID khác nhau; khi hợp nhất nên dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gộp khách theo thời gian update để tránh trùng khóa'
+            explanation: 'Sai. Thời gian cập nhật không xác định danh tính khách hàng; hai khách hàng khác nhau ở hai hệ thống hoàn toàn có thể cập nhật cùng thời điểm.'
+          - id: B
+            answer: 'Ánh xạ khóa theo nguồn và quy tắc nhận diện thực thể'
+            explanation: 'Đúng. Cần gắn định danh kèm namespace nguồn `(source_system, source_customer_id)` hoặc dùng bảng mapping thực thể (entity resolution / MDM) để hợp nhất thành một khóa chuẩn duy nhất ở đích.'
+          - id: C
+            answer: 'Đánh lại ID theo thứ tự event đến tại consumer hiện tại'
+            explanation: 'Sai. Đánh số lại theo thứ tự đến của event mang tính ngẫu nhiên theo runtime, làm mất khả năng liên kết nhất quán với cùng khách hàng khi nạp lại.'
+          - id: D
+            answer: 'Dùng nguyên customer_id và giả định là duy nhất chung'
+            explanation: 'Sai. Hai hệ thống độc lập có thể sinh ra cùng một `customer_id` (ví dụ `1001`) cho hai người hoàn toàn khác nhau, gây gộp nhầm dữ liệu nghiêm trọng.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Tỷ lệ giá trị null tăng đột biến dù job vẫn hoàn tất; giám sát nào phát hiện chất lượng suy giảm?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đếm số worker đang hoạt động và bỏ thống kê cột'
+            explanation: 'Sai. Trạng thái sống của worker chỉ phản ánh hạ tầng xử lý, không phát hiện được nội dung cột bên trong đang bị rỗng bất thường.'
+          - id: B
+            answer: 'Quan sát số request API thành công rồi suy ra null-rate'
+            explanation: 'Sai. API vẫn trả về mã thành công dù một số trường bên trong payload bị thiếu giá trị hoặc đổi cấu trúc.'
+          - id: C
+            answer: 'Đo null-rate theo cột và cảnh báo khi lệch ngưỡng'
+            explanation: 'Đúng. Thiết lập data quality check theo dõi tỷ lệ giá trị `null` (null-rate) trên từng cột quan trọng và bắn cảnh báo khi vượt ngưỡng kỳ vọng giúp phát hiện sớm sự cố dữ liệu âm thầm.'
+          - id: D
+            answer: 'Đo tổng thời gian chạy job rồi coi như chất lượng'
+            explanation: 'Sai. Thời gian chạy job bình thường không chứng minh được phân bố giá trị hay tính đầy đủ của các cột dữ liệu.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Producer đổi schema bất ngờ và bước transform bắt đầu sai; kiểm thử nào phát hiện sớm nhất?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đối soát checksum của bảng đích vào cuối ngày'
+            explanation: 'Sai. Kiểm tra cuối ngày có độ trễ lớn, đến lúc phát hiện thì dữ liệu sai đã chảy suốt cả ngày vào các bảng phân tích.'
+          - id: B
+            answer: 'Đối chiếu schema contract với payload mẫu từ nguồn'
+            explanation: 'Đúng. Kiểm thử hợp đồng schema (schema contract test) tự động trong CI/CD hoặc ngay cửa vào ingestion đối chiếu payload thực tế từ producer với schema kỳ vọng sẽ chặn lỗi ngay lập tức.'
+          - id: C
+            answer: 'Tăng code coverage của phép mapping trong unit test'
+            explanation: 'Sai. Unit test dùng dữ liệu giả định theo schema cũ vẫn đạt coverage cao nhưng không phát hiện được việc producer thực tế đã tự ý đổi cấu trúc payload.'
+          - id: D
+            answer: 'Chạy hồi quy dashboard sau khi dữ liệu đã được nạp'
+            explanation: 'Sai. Kiểm tra ở tầng dashboard là bước cuối cùng trong chuỗi pipeline, phát hiện muộn hơn nhiều so với kiểm tra hợp đồng schema ở đầu vào.'
+        correctAnswerId: B

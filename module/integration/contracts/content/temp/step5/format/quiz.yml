@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Hợp đồng HTTP API, OpenAPI và kiểm thử hợp đồng"
+    questions:
+      - index: 0
+        question: "Trong tích hợp giữa các dịch vụ, hợp đồng (contract) cần mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình nội bộ và biến môi trường của từng dịch vụ."
+            explanation: "Sai vì cấu hình nội bộ và biến môi trường thuộc phạm vi vận hành riêng của mỗi dịch vụ, không nên phơi bày vào hợp đồng giao tiếp."
+          - id: "B"
+            answer: "Định dạng dữ liệu, hành vi và lỗi ở ranh giới dịch vụ."
+            explanation: "Đúng vì hợp đồng tích hợp định nghĩa rõ giao diện công khai tại ranh giới giữa provider và consumer, gồm cấu trúc dữ liệu, ngữ nghĩa hành vi và mô hình lỗi."
+          - id: "C"
+            answer: "Cấu trúc bảng và chỉ mục trong database của provider."
+            explanation: "Sai vì mô hình lưu trữ nội bộ trong database là chi tiết cài đặt riêng của provider; việc che giấu nó giúp provider tự do tối ưu mà không phá vỡ consumer."
+          - id: "D"
+            answer: "Thuật toán thực thi và chiến lược cache trong provider."
+            explanation: "Sai vì thuật toán xử lý và cơ chế cache nội bộ nằm sau ranh giới API và có thể thay đổi độc lập miễn vẫn giữ đúng hành vi đã cam kết."
+        correctAnswerId: "B"
+      - index: 1
+        question: "OpenAPI chủ yếu mô tả khía cạnh nào của HTTP API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luồng message giữa các topic theo thời gian."
+            explanation: "Sai vì mô tả kênh truyền, broker và luồng message bất đồng bộ thuộc phạm vi của AsyncAPI chứ không phải OpenAPI."
+          - id: "B"
+            answer: "Quy tắc tương thích giữa schema Avro trong registry."
+            explanation: "Sai vì kiểm tra quy tắc tương thích giữa các phiên bản Avro là chức năng của Schema Registry, không phải đặc tả OpenAPI."
+          - id: "C"
+            answer: "Cơ chế retry và delivery tag trong queue consumer."
+            explanation: "Sai vì delivery tag và chiến lược ack/retry ở tầng hàng đợi là chi tiết của giao thức messaging như AMQP, không thuộc OpenAPI."
+          - id: "D"
+            answer: "Đường dẫn, operation, tham số và response của API."
+            explanation: "Đúng vì OpenAPI chuẩn hóa đặc tả HTTP API qua các đường dẫn (paths), phương thức (operations), tham số, requestBody và các mẫu response."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong OpenAPI, `requestBody.required: true` có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Request phải có body theo khai báo của operation."
+            explanation: "Đúng vì thuộc tính `required: true` đặt trên `requestBody` quy định client bắt buộc phải gửi phần thân thông điệp cho operation đó."
+          - id: "B"
+            answer: "Mọi property trong body đều bắt buộc có mặt."
+            explanation: "Sai vì yêu cầu bắt buộc đối với từng property bên trong body được khai báo bằng mảng `required` của schema đối tượng, không phải ở cấp `requestBody`."
+          - id: "C"
+            answer: "Body phải chứa ít nhất một trường có kiểu string."
+            explanation: "Sai vì kiểu dữ liệu của các trường trong body do `content` và `schema` quyết định, không liên quan đến cờ `requestBody.required`."
+          - id: "D"
+            answer: "Response bắt buộc trả body với mọi HTTP status."
+            explanation: "Sai vì `requestBody` chỉ mô tả dữ liệu đầu vào từ client gửi lên, không quy định cấu trúc body của response trả về."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một response HTTP `404` trong OpenAPI nên được khai báo ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong `parameters` với trường `name` bằng `404`."
+            explanation: "Sai vì mục `parameters` dùng để khai báo đầu vào (path, query, header, cookie), không dùng để mô tả mã trạng thái phản hồi."
+          - id: "B"
+            answer: "Trong `requestBody` để yêu cầu mã lỗi từ client."
+            explanation: "Sai vì `requestBody` mô tả payload do client gửi lên, còn HTTP `404` là mã trạng thái phản hồi do server trả về."
+          - id: "C"
+            answer: "Trong `responses` của operation dưới mã `404`."
+            explanation: "Đúng vì theo cấu trúc OpenAPI, mọi mã trạng thái phản hồi (như `200`, `400`, `404`) đều được khai báo làm khóa dưới mục `responses` của từng operation."
+          - id: "D"
+            answer: "Trong `servers` để chọn endpoint xử lý mã lỗi."
+            explanation: "Sai vì mục `servers` khai báo URL cơ sở và biến môi trường đích của API, không phải nơi định nghĩa phản hồi lỗi theo mã HTTP."
+        correctAnswerId: "C"
+      - index: 4
+        question: "`required: [email]` trong object schema OpenAPI có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Property `email` phải có mặt trong object hợp lệ."
+            explanation: "Đúng vì từ khóa `required` ở cấp object schema quy định tên thuộc tính `email` bắt buộc phải tồn tại trong JSON object khi kiểm tra schema."
+          - id: "B"
+            answer: "Property `email` mặc định không được có giá trị `null`."
+            explanation: "Sai vì khả năng nhận giá trị `null` được kiểm soát bởi kiểu dữ liệu hoặc từ khóa `nullable` (OAS 3.0) / `type: [string, null]` (OAS 3.1), tách biệt với `required`."
+          - id: "C"
+            answer: "Property `email` được đảm bảo duy nhất trong hệ thống."
+            explanation: "Sai vì tính duy nhất toàn hệ thống là ràng buộc nghiệp vụ/cơ sở dữ liệu, không thể diễn đạt bằng từ khóa `required` trong schema một object."
+          - id: "D"
+            answer: "Property `email` không được sửa sau khi tạo object."
+            explanation: "Sai vì tính bất biến sau khi tạo không thuộc ý nghĩa của `required`; OpenAPI chỉ mô tả cấu trúc payload tại thời điểm gọi."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Client bỏ qua các JSON field không biết. Thay đổi response nào thường tương thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa một property đang được client đọc trực tiếp."
+            explanation: "Sai vì xóa bỏ property đang dùng sẽ khiến client đọc thiếu dữ liệu hoặc gặp lỗi khi giải mã và xử lý."
+          - id: "B"
+            answer: "Đổi kiểu property `amount` từ number sang object."
+            explanation: "Sai vì thay đổi kiểu dữ liệu làm hỏng trình phân tích kiểu (deserializer) của client vốn đang mong đợi kiểu số."
+          - id: "C"
+            answer: "Đổi tên property `id` thành `orderId` không alias."
+            explanation: "Sai vì đổi tên trường mà không giữ trường cũ sẽ khiến client tìm khóa `id` bị thất bại (breaking change)."
+          - id: "D"
+            answer: "Thêm field `note` tùy chọn vào response JSON."
+            explanation: "Đúng vì khi client áp dụng cơ chế bỏ qua trường lạ (tolerant reader), việc bổ sung field mới vào response JSON vẫn giữ nguyên khả năng tương thích ngược."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Provider muốn thay đổi HTTP API; thay đổi nào dễ phá vỡ consumer hiện hữu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bổ sung một response example vào tài liệu OpenAPI."
+            explanation: "Sai vì thêm ví dụ minh họa không làm thay đổi cấu trúc payload hay hành vi thực tế của API lúc chạy."
+          - id: "B"
+            answer: "Thêm response header tùy chọn và giữ header cũ."
+            explanation: "Sai vì các consumer HTTP thông thường bỏ qua những header phản hồi mới mà chúng chưa sử dụng, nên không bị phá vỡ."
+          - id: "C"
+            answer: "Đổi một field bắt buộc từ `string` sang `object`."
+            explanation: "Đúng vì thay đổi kiểu dữ liệu của field bắt buộc từ `string` sang `object` là breaking change trực tiếp khiến consumer hiện hữu không thể parse dữ liệu."
+          - id: "D"
+            answer: "Thêm mô tả cho parameter mà không đổi schema."
+            explanation: "Sai vì cập nhật phần văn bản mô tả (`description`) chỉ cải thiện tài liệu mà không ảnh hưởng đến định dạng truyền nhận."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi client retry `POST` do timeout, cách nào giúp tránh tạo đơn hàng trùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép đổi request ID ngẫu nhiên ở mỗi lần retry."
+            explanation: "Sai vì đổi khóa định danh ở mỗi lần thử lại khiến server coi đó là các yêu cầu hoàn toàn mới và tạo ra nhiều đơn hàng trùng."
+          - id: "B"
+            answer: "Dùng idempotency key nhất quán ở các lần retry."
+            explanation: "Đúng vì giữ nguyên một idempotency key cho cùng một thao tác tạo đơn giúp server nhận diện request lặp và trả lại kết quả đã xử lý trước đó."
+          - id: "C"
+            answer: "Chuyển toàn bộ các request `POST` thành `GET`."
+            explanation: "Sai vì `GET` là phương thức an toàn chỉ dùng để đọc, không phù hợp về ngữ nghĩa lẫn giới hạn URL để gửi payload tạo đơn hàng."
+          - id: "D"
+            answer: "Bỏ request body khi client thực hiện retry."
+            explanation: "Sai vì nếu lần gửi đầu chưa tới server hoặc thất bại trước khi lưu, request retry thiếu body sẽ bị từ chối hoặc không đủ dữ liệu tạo đơn."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Thiết kế response lỗi ổn định nên chứa thông tin gì để consumer xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên method Java và stack trace đầy đủ của service."
+            explanation: "Sai vì trả stack trace vừa dễ làm lộ chi tiết nội bộ kém an toàn vừa không ổn định khi provider tái cấu trúc mã nguồn."
+          - id: "B"
+            answer: "Đường dẫn tệp cấu hình và tên node đang chạy."
+            explanation: "Sai vì thông tin hạ tầng nội bộ gây rủi ro bảo mật và không giúp consumer phân loại hay xử lý lỗi theo hợp đồng nghiệp vụ."
+          - id: "C"
+            answer: "Mã lỗi ổn định để máy đọc và mô tả ngữ cảnh."
+            explanation: "Đúng vì consumer cần mã lỗi chuẩn hóa, ổn định để lập trình xử lý tự động theo nhánh lỗi, kèm thông điệp hoặc trường ngữ cảnh phục vụ chẩn đoán."
+          - id: "D"
+            answer: "Chi tiết câu lệnh SQL và dữ liệu bảng liên quan."
+            explanation: "Sai vì phơi bày câu lệnh SQL và tên bảng vi phạm đóng gói hợp đồng và tạo lỗ hổng lộ lọt thông tin cơ sở dữ liệu."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Trong consumer-driven contract testing, ai xác định interaction được kỳ vọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer định nghĩa kỳ vọng để provider kiểm chứng."
+            explanation: "Đúng vì trong mô hình consumer-driven contract testing, phía consumer xuất bản hợp đồng gồm các request/response kỳ vọng thực tế để phía provider chạy kiểm chứng tự động."
+          - id: "B"
+            answer: "Provider tự sinh mọi kỳ vọng từ bảng dữ liệu."
+            explanation: "Sai vì cách tiếp cận đó không xuất phát từ nhu cầu tiêu thụ thực tế của từng consumer như bản chất của consumer-driven."
+          - id: "C"
+            answer: "Broker tạo kỳ vọng dựa trên độ trễ message."
+            explanation: "Sai vì message broker hoặc contract broker chỉ đóng vai trò trung gian lưu trữ/phối hợp artifact hợp đồng, không tự bịa ra kỳ vọng giao tiếp."
+          - id: "D"
+            answer: "API gateway chọn kỳ vọng theo đường dẫn HTTP."
+            explanation: "Sai vì API gateway thực thi định tuyến và chính sách lưu lượng lúc chạy, không phải bên xác định kỳ vọng kiểm thử hợp đồng của consumer."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Một bộ contract test đã PASS nhưng workflow nhiều dịch vụ vẫn lỗi. Kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Contract test bảo đảm mọi workflow liên dịch vụ chạy tốt."
+            explanation: "Sai vì mỗi contract test thường kiểm chứng từng cặp tương tác riêng lẻ, không bao quát toàn bộ trạng thái và trình tự phối hợp nhiều bước."
+          - id: "B"
+            answer: "Contract test thay thế được toàn bộ integration test."
+            explanation: "Sai vì ngoài hợp đồng giao diện, hệ thống vẫn cần kiểm thử tích hợp hoặc end-to-end ở mức phù hợp để kiểm tra luồng nghiệp vụ và hạ tầng thực."
+          - id: "C"
+            answer: "Contract test kiểm giao diện, chưa bảo đảm cả workflow."
+            explanation: "Đúng vì contract test xác nhận hai bên tuân thủ định dạng và quy ước tương tác từng điểm chạm, nhưng lỗi logic nghiệp vụ liên hoàn, dữ liệu hoặc thứ tự sự kiện vẫn có thể xảy ra ở cấp workflow."
+          - id: "D"
+            answer: "Contract test chỉ xác nhận cú pháp của tài liệu OpenAPI."
+            explanation: "Sai vì contract test thực thi kiểm chứng hành vi request/response giữa provider và hợp đồng kỳ vọng, vượt xa việc chỉ lint cú pháp OpenAPI."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Hợp đồng sự kiện, AsyncAPI và schema Avro"
+    questions:
+      - index: 0
+        question: "AsyncAPI phù hợp nhất để mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các bảng, view và index của cơ sở dữ liệu."
+            explanation: "Sai vì mô hình quan hệ trong cơ sở dữ liệu được mô tả bằng DDL/SQL, không phải mục tiêu của AsyncAPI."
+          - id: "B"
+            answer: "Channel, message và operation cho hệ thống bất đồng bộ."
+            explanation: "Đúng vì AsyncAPI là đặc tả chuẩn cho kiến trúc hướng sự kiện và nhắn tin bất đồng bộ, mô tả các server, channel (topic/queue), operation publish/subscribe và schema message."
+          - id: "C"
+            answer: "Các phương thức public của Java class trong ứng dụng."
+            explanation: "Sai vì chữ ký phương thức nội bộ trong mã nguồn Java thuộc tầng lập trình cục bộ chứ không phải hợp đồng tích hợp bất đồng bộ."
+          - id: "D"
+            answer: "Đường dẫn file và biến môi trường của container."
+            explanation: "Sai vì tệp cấu hình và biến môi trường là đặc tả triển khai hạ tầng (như Dockerfile/Kubernetes manifest), không phải hợp đồng message."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong event-driven integration, trường nào giúp phát hiện message được gửi lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Timestamp được format theo múi giờ của producer."
+            explanation: "Sai vì hai sự kiện khác nhau có thể xảy ra cùng thời điểm hoặc một lần retry có thể mang timestamp khác nhau nên không dùng để chống trùng chính xác."
+          - id: "B"
+            answer: "Tên exchange mà message đi qua ở broker."
+            explanation: "Sai vì mọi message cùng loại đều đi qua cùng một exchange, nên tên exchange không phân biệt được từng thông điệp riêng lẻ."
+          - id: "C"
+            answer: "Số kết nối TCP đang mở tới message broker."
+            explanation: "Sai vì số kết nối mạng là chỉ số vận hành tạm thời, không gắn với danh tính của từng message."
+          - id: "D"
+            answer: "Event ID ổn định cho cùng một sự kiện logic."
+            explanation: "Đúng vì mỗi sự kiện logic có một Event ID duy nhất và được giữ nguyên khi gửi lại, giúp consumer lưu vết và phát hiện thông điệp trùng lặp."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Sự kiện `OrderPlaced` khác lệnh `PlaceOrder` về ngữ nghĩa ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sự kiện luôn yêu cầu xử lý đồng bộ trong HTTP API."
+            explanation: "Sai vì sự kiện thường được phát bất đồng bộ qua broker để các bên quan tâm tự phản ứng, không buộc phải xử lý đồng bộ trên HTTP."
+          - id: "B"
+            answer: "Sự kiện ghi nhận việc đã xảy ra trong miền nghiệp vụ."
+            explanation: "Đúng vì `OrderPlaced` (thì quá khứ) thông báo một sự việc đã hoàn tất trong domain để các consumer phản ứng, còn `PlaceOrder` là mệnh lệnh yêu cầu thực hiện hành động."
+          - id: "C"
+            answer: "Sự kiện được gửi để yêu cầu tạo đơn hàng ở provider."
+            explanation: "Sai vì mô tả đó là ngữ nghĩa của command (`PlaceOrder`) hướng tới một đích xử lý cụ thể, không phải event."
+          - id: "D"
+            answer: "Sự kiện không thể chứa dữ liệu đơn hàng hoặc thời gian."
+            explanation: "Sai vì một event hoàn toàn có thể mang payload gồm mã đơn hàng, thông tin cần thiết và thời điểm phát sinh sự kiện."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Consumer nhận message theo cơ chế at-least-once cần chuẩn bị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message chỉ có thể được giao một lần duy nhất."
+            explanation: "Sai vì cơ chế at-least-once chỉ bảo đảm không mất message khi giao thành công, chấp nhận khả năng gửi lặp khi lỗi mạng hoặc chưa nhận ack."
+          - id: "B"
+            answer: "Producer không cần định danh sự kiện đã publish."
+            explanation: "Sai vì thiếu mã định danh sự kiện ổn định khiến consumer rất khó phân biệt message mới và message bị broker giao lại."
+          - id: "C"
+            answer: "Broker bảo đảm side effect thực thi đúng một lần."
+            explanation: "Sai vì broker không kiểm soát được tác vụ ghi database hay gọi API bên ngoài trong code nghiệp vụ của consumer."
+          - id: "D"
+            answer: "Message có thể đến lặp, cần xử lý idempotent."
+            explanation: "Đúng vì với at-least-once delivery, cùng một message có thể được giao nhiều lần nên consumer phải thiết kế xử lý idempotent (dựa trên event ID hoặc khóa duy nhất) để tránh lặp tác dụng phụ."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi nâng cấp schema sự kiện cho nhiều consumer, chiến lược phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ tương thích và chuyển đổi theo từng phiên bản."
+            explanation: "Đúng vì nhiều consumer thường không nâng cấp đồng thời, nên cần tiến hóa schema tương thích (hoặc phát song song chuyển tiếp) để các consumer cũ và mới cùng hoạt động ổn định."
+          - id: "B"
+            answer: "Thay tất cả field names trước khi triển khai consumer."
+            explanation: "Sai vì đổi hàng loạt tên trường đột ngột sẽ khiến toàn bộ consumer đang chạy bị lỗi giải mã trước khi kịp cập nhật."
+          - id: "C"
+            answer: "Ngừng gửi toàn bộ message cho tới khi nâng cấp."
+            explanation: "Sai vì dừng toàn bộ luồng sự kiện gây gián đoạn hệ thống tích hợp và không phù hợp với yêu cầu tiến hóa liên tục."
+          - id: "D"
+            answer: "Đổi message format bất kỳ nếu đã tăng version."
+            explanation: "Sai vì việc tăng số version không tự giải quyết xung đột khi dữ liệu cũ vẫn tồn tại trong hàng đợi hoặc consumer chưa kịp nâng cấp."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trong Avro, việc đọc dữ liệu bằng schema mới so với schema đã ghi dựa vào đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ reader schema, không xét định dạng đã ghi."
+            explanation: "Sai vì Avro binary không nhúng tên trường trong payload nên nếu không biết writer schema thì reader không thể biết ranh giới byte của từng trường."
+          - id: "B"
+            answer: "Quy tắc phân giải giữa writer schema và reader schema."
+            explanation: "Đúng vì Avro thực hiện schema resolution bằng cách đối chiếu cấu trúc của writer schema (lúc ghi) với reader schema (lúc đọc) để ánh xạ trường và áp dụng giá trị mặc định."
+          - id: "C"
+            answer: "Chỉ tên topic nơi producer xuất bản bản ghi."
+            explanation: "Sai vì tên topic chỉ là kênh phân phối thông điệp, không chứa thông tin cấu trúc trường dữ liệu để giải mã."
+          - id: "D"
+            answer: "Quy tắc routing key giữa exchange và queue."
+            explanation: "Sai vì routing key phục vụ định tuyến ở broker, không liên quan đến cơ chế phân giải schema của Avro."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Reader schema Avro thêm field `locale` có `default`, còn writer cũ thiếu field. Khi đọc sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Avro luôn báo lỗi vì hai schema khác số lượng field."
+            explanation: "Sai vì Avro hỗ trợ tiến hóa schema; thêm trường mới ở reader kèm giá trị `default` là trường hợp tương thích ngược tiêu chuẩn."
+          - id: "B"
+            answer: "Avro lấy giá trị `locale` từ tên record của writer."
+            explanation: "Sai vì tên record chỉ định danh kiểu dữ liệu, không phải nơi suy diễn giá trị cho trường bị thiếu."
+          - id: "C"
+            answer: "Reader có thể dùng giá trị mặc định cho `locale`."
+            explanation: "Đúng vì theo quy tắc schema resolution của Avro, khi reader schema có field mới kèm `default` mà writer schema không có field đó, reader tự điền giá trị `default`."
+          - id: "D"
+            answer: "Reader bắt buộc ghi lại toàn bộ dữ liệu cũ trước."
+            explanation: "Sai vì Avro giải mã trực tiếp theo cặp writer/reader schema lúc đọc mà không cần chuyển đổi lại dữ liệu cũ đã lưu."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Tình huống nào dễ làm Avro reader cũ không đọc được dữ liệu từ writer mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Writer xóa field reader cũ yêu cầu mà thiếu default."
+            explanation: "Đúng vì khi dữ liệu mới thiếu trường mà reader cũ cần và reader schema không có giá trị `default` cho trường đó, quá trình phân giải schema của Avro sẽ thất bại."
+          - id: "B"
+            answer: "Writer thêm field nhưng reader cũ không dùng đến field đó."
+            explanation: "Sai vì trong Avro, reader cũ biết writer schema nên sẽ tự động bỏ qua các trường mới mà reader schema không khai báo."
+          - id: "C"
+            answer: "Writer giữ nguyên field và cập nhật tài liệu mô tả."
+            explanation: "Sai vì cập nhật trường `doc` mô tả không làm thay đổi cấu trúc nhị phân hay quy tắc khớp kiểu của Avro."
+          - id: "D"
+            answer: "Writer thay đổi thứ tự field nhưng giữ nguyên tên."
+            explanation: "Sai vì Avro ánh xạ trường giữa writer và reader theo tên trường (name) trong bước schema resolution, không phụ thuộc thứ tự khai báo."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Avro binary serialization có đặc điểm nào sau đây?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi giá trị đều mang tên field trong byte stream."
+            explanation: "Sai vì định dạng nhị phân của Avro không lưu tên field hay tag số lặp lại trong từng bản ghi để tối ưu kích thước dữ liệu."
+          - id: "B"
+            answer: "Consumer luôn cần HTTP URL của provider để giải mã."
+            explanation: "Sai vì consumer chỉ cần có schema (nhúng trong file container, lấy từ cache/Schema Registry hoặc cấu hình cục bộ), không bắt buộc gọi trực tiếp provider."
+          - id: "C"
+            answer: "Dữ liệu được lưu thành JSON object thuần văn bản."
+            explanation: "Sai vì Avro binary serialization mã hóa dữ liệu thành chuỗi byte nhị phân đặc gọn chứ không phải JSON văn bản."
+          - id: "D"
+            answer: "Giải mã cần biết schema tương ứng với dữ liệu."
+            explanation: "Đúng vì luồng byte Avro binary không tự mô tả tên và kiểu trường, nên bộ giải mã bắt buộc phải có writer schema tương ứng để đọc đúng ranh giới dữ liệu."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Hợp đồng RPC và Protobuf"
+    questions:
+      - index: 0
+        question: "Trong Protobuf, field number như `id = 1` có vai trò gì khi mã hóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy định vị trí field trong JSON document bắt buộc."
+            explanation: "Sai vì JSON không dùng số thứ tự hay tag số để định danh thuộc tính mà dùng tên khóa (key) dạng chuỗi."
+          - id: "B"
+            answer: "Tag số dùng định danh field trong Protobuf wire format."
+            explanation: "Đúng vì khi tuần tự hóa nhị phân, Protobuf ghi field number kết hợp với wire type làm tag định danh từng trường thay cho tên biến."
+          - id: "C"
+            answer: "Xác định số phiên bản của gRPC service hiện tại."
+            explanation: "Sai vì `id = 1` là mã số của riêng trường `id` trong message, không phải số phiên bản của toàn bộ service."
+          - id: "D"
+            answer: "Đặt thứ tự thực thi resolver khi service nhận RPC."
+            explanation: "Sai vì field number là định danh giải mã dữ liệu trên đường truyền, không điều khiển thứ tự gọi hàm xử lý nghiệp vụ."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với Protobuf binary, thêm field mới mang tag chưa dùng thường ảnh hưởng client cũ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client cũ có thể bỏ qua field lạ khi giải mã."
+            explanation: "Đúng vì trình giải mã Protobuf đọc wire type để biết độ dài của field mang tag chưa biết và bỏ qua an toàn mà không làm hỏng các field đã biết."
+          - id: "B"
+            answer: "Client cũ bắt buộc phải đổi số tag của field cũ."
+            explanation: "Sai vì tính tương thích của Protobuf dựa trên việc giữ nguyên tag number của các field cũ chứ không được tự ý thay đổi."
+          - id: "C"
+            answer: "Client cũ tự tạo RPC mới từ field chưa biết."
+            explanation: "Sai vì giải mã message chỉ đọc dữ liệu payload, không có cơ chế tự sinh lời gọi RPC mới."
+          - id: "D"
+            answer: "Client cũ sẽ đổi tất cả giá trị scalar sang string."
+            explanation: "Sai vì các field đã biết vẫn giữ nguyên kiểu dữ liệu khai báo trong schema của client cũ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi xóa field trong schema Protobuf, nên xử lý tag number cũ như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng lại tag cho một field có kiểu khác ở version mới."
+            explanation: "Sai vì tái sử dụng tag cũ cho field mới sẽ khiến dữ liệu cũ bị giải mã sai kiểu hoặc gán nhầm ý nghĩa nghiệp vụ."
+          - id: "B"
+            answer: "Đổi tag của tất cả field còn lại cho liền số."
+            explanation: "Sai vì đánh lại tag của các field đang tồn tại sẽ phá vỡ hoàn toàn khả năng đọc dữ liệu từ các phiên bản client/server cũ."
+          - id: "C"
+            answer: "Đánh dấu tag cũ là `reserved` để tránh tái sử dụng."
+            explanation: "Đúng vì khai báo `reserved` buộc trình biên dịch Protobuf báo lỗi nếu có ai vô tình dùng lại tag number (hoặc tên field) đã bị xóa trong tương lai."
+          - id: "D"
+            answer: "Chuyển tag cũ sang message khác trong cùng service."
+            explanation: "Sai vì tag number chỉ có phạm vi bên trong từng định nghĩa message, không di chuyển sang message khác để bảo vệ tương thích."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong `proto3`, khai báo `optional int32 age = 1` hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân biệt vắng mặt và giá trị mặc định của field."
+            explanation: "Đúng vì trong `proto3` mặc định scalar không theo dõi sự hiện diện (explicit presence), nhưng từ khóa `optional` tạo phương thức kiểm tra (như `has_age`) để phân biệt chưa truyền với truyền giá trị `0`."
+          - id: "B"
+            answer: "Bảo đảm `age` luôn hiện diện trong mọi message."
+            explanation: "Sai vì `optional` cho phép trường có thể vắng mặt chứ không ép buộc bắt buộc phải có."
+          - id: "C"
+            answer: "Làm `age` trở thành khóa định danh duy nhất."
+            explanation: "Sai vì `optional` chỉ bật cơ chế theo dõi sự hiện diện của field trong payload, không mang ý nghĩa ràng buộc duy nhất."
+          - id: "D"
+            answer: "Cho phép `age` mang nhiều số nguyên theo mảng."
+            explanation: "Sai vì để khai báo danh sách nhiều phần tử trong Protobuf phải dùng từ khóa `repeated`, không phải `optional`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong Protobuf service definition, `rpc GetUser(GetUserRequest) returns (GetUserResponse)` mô tả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảng dữ liệu mà server ghi trước khi xử lý RPC."
+            explanation: "Sai vì định nghĩa `rpc` trong file `.proto` mô tả giao diện giao tiếp từ xa, không mô tả bảng cơ sở dữ liệu."
+          - id: "B"
+            answer: "Topic và key để producer phát event bất đồng bộ."
+            explanation: "Sai vì dòng khai báo `rpc` định nghĩa phương thức gọi thủ tục từ xa (request/response), không phải topic của message broker."
+          - id: "C"
+            answer: "HTTP status code cho response khi có lỗi."
+            explanation: "Sai vì chữ ký RPC chỉ khai báo kiểu dữ liệu đầu vào và đầu ra chứ không liệt kê mã trạng thái HTTP."
+          - id: "D"
+            answer: "Tên RPC và kiểu message dùng làm request, response."
+            explanation: "Đúng vì cú pháp `rpc` trong khối `service` định nghĩa tên phương thức (`GetUser`), kiểu message đầu vào (`GetUserRequest`) và kiểu message trả về (`GetUserResponse`)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với RPC có timeout, `deadline` phía caller thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian chạy tối đa của toàn bộ cụm dịch vụ."
+            explanation: "Sai vì `deadline` gắn với một lời gọi RPC cụ thể chứ không phải thời gian sống của cả cụm dịch vụ."
+          - id: "B"
+            answer: "Lịch ghi log yêu cầu của server trong phiên."
+            explanation: "Sai vì `deadline` dùng để giới hạn thời gian chờ và lan truyền hủy bỏ yêu cầu, không phải lịch ghi log."
+          - id: "C"
+            answer: "Thời điểm giới hạn mà caller chấp nhận chờ."
+            explanation: "Đúng vì `deadline` xác định mốc thời gian tối đa mà caller sẵn sàng chờ kết quả; quá mốc này lời gọi sẽ hết hạn (DEADLINE_EXCEEDED) và server có thể ngừng xử lý."
+          - id: "D"
+            answer: "Chu kỳ làm mới schema trong hệ thống registry."
+            explanation: "Sai vì `deadline` là tham số điều khiển độ trễ trên từng request RPC, không liên quan đến lịch đồng bộ Schema Registry."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Tại sao retry RPC tạo thanh toán có thể gây lỗi nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi RPC đều được đảm bảo exactly-once bởi HTTP/2."
+            explanation: "Sai vì HTTP/2 chỉ vận chuyển khung dữ liệu đáng tin cậy trên một kết nối, không đảm bảo ngữ nghĩa thực thi nghiệp vụ đúng một lần khi retry."
+          - id: "B"
+            answer: "Một lệnh không idempotent có thể bị thực thi lặp."
+            explanation: "Đúng vì nếu server đã xử lý thanh toán nhưng phản hồi bị mất hoặc timeout, việc client retry một RPC không có cơ chế idempotency sẽ làm trừ tiền nhiều lần."
+          - id: "C"
+            answer: "Protobuf từ chối message giống nhau trong cùng phút."
+            explanation: "Sai vì Protobuf chỉ là định dạng tuần tự hóa dữ liệu, không tự lưu trạng thái hay chặn các message giống nhau."
+          - id: "D"
+            answer: "gRPC bắt buộc tăng version khi client thử lại."
+            explanation: "Sai vì cơ chế retry trên gRPC gửi lại cùng yêu cầu tới cùng phiên bản service chứ không yêu cầu nâng version."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Quản lý phiên bản, tương thích và kiểm soát tiến hóa hợp đồng"
+    questions:
+      - index: 0
+        question: "Theo Semantic Versioning, thay đổi phá vỡ contract công khai thường tăng phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số hiệu PATCH (z trong x.y.z)."
+            explanation: "Sai vì số PATCH chỉ tăng cho các bản sửa lỗi tương thích ngược, không dùng cho thay đổi phá vỡ hợp đồng."
+          - id: "B"
+            answer: "Số hiệu MINOR (y trong x.y.z)."
+            explanation: "Sai vì số MINOR tăng khi bổ sung tính năng mới nhưng vẫn giữ tương thích ngược với các phiên bản trước trong cùng MAJOR."
+          - id: "C"
+            answer: "Build metadata (+meta sau x.y.z)."
+            explanation: "Sai vì build metadata chỉ mang thông tin phụ trợ của bản dựng, không biểu thị mức độ tương thích của hợp đồng."
+          - id: "D"
+            answer: "Số hiệu MAJOR (x trong x.y.z)."
+            explanation: "Đúng vì theo chuẩn SemVer, mọi thay đổi không tương thích ngược (breaking changes) ở API công khai đều yêu cầu tăng số hiệu MAJOR."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một field API đã deprecated nhưng client còn dùng. Cách tiến hóa phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa ngay field và giữ nguyên đường dẫn tài liệu."
+            explanation: "Sai vì xóa đột ngột khi client còn phụ thuộc sẽ gây sự cố ngay trên môi trường chạy của consumer."
+          - id: "B"
+            answer: "Thay nghĩa field nhưng không thông báo cho client."
+            explanation: "Sai vì giữ tên nhưng đổi ngữ nghĩa ngầm gây ra lỗi dữ liệu âm thầm rất nguy hiểm cho hệ thống tích hợp."
+          - id: "C"
+            answer: "Công bố hạn ngừng dùng và lộ trình chuyển đổi."
+            explanation: "Đúng vì quy trình ngừng dùng (deprecation) an toàn cần giữ field hoạt động trong thời gian chuyển tiếp, công bố mốc thời gian xóa (sunset) và hướng dẫn trường thay thế."
+          - id: "D"
+            answer: "Chỉ thay tên field trong SDK rồi deploy production."
+            explanation: "Sai vì đổi tên trực tiếp mà không hỗ trợ chuyển tiếp vẫn làm gãy các consumer đang dùng phiên bản cũ hoặc gọi thẳng HTTP API."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Schema Registry trong hệ thống message thường phục vụ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu schema theo phiên bản và kiểm tra tương thích."
+            explanation: "Đúng vì Schema Registry quản lý kho lưu trữ tập trung các phiên bản schema (Avro, Protobuf, JSON Schema), gán ID để payload gọn nhẹ và cưỡng chế quy tắc tương thích khi đăng ký bản mới."
+          - id: "B"
+            answer: "Chọn queue đích theo độ ưu tiên của consumer."
+            explanation: "Sai vì định tuyến message vào queue theo khóa hoặc độ ưu tiên là vai trò của message broker, không phải Schema Registry."
+          - id: "C"
+            answer: "Thay thế broker để truyền dữ liệu giữa các service."
+            explanation: "Sai vì Schema Registry chỉ phục vụ metadata hợp đồng dữ liệu; lưu lượng message thực tế vẫn đi qua broker."
+          - id: "D"
+            answer: "Tự triển khai toàn bộ provider mỗi khi đổi schema."
+            explanation: "Sai vì Schema Registry chỉ xác thực và cung cấp phiên bản schema, không phải công cụ CD để triển khai dịch vụ provider."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong CI, gate nào phát hiện sớm thay đổi contract không tương thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra tỷ lệ dòng code được phủ bởi unit test."
+            explanation: "Sai vì độ phủ unit test chỉ đo mức độ thực thi code nội bộ, không tự động phát hiện việc xóa field hay đổi kiểu trong hợp đồng công khai."
+          - id: "B"
+            answer: "Chạy schema diff và xác minh contract của provider."
+            explanation: "Đúng vì so sánh khác biệt schema (breaking change diff) kết hợp chạy kiểm thử hợp đồng phía provider trong CI giúp chặn thay đổi phá vỡ trước khi merge hoặc deploy."
+          - id: "C"
+            answer: "Kiểm tra container image có build thành công hay không."
+            explanation: "Sai vì build image thành công không chứng minh API mới vẫn tương thích với các consumer hiện tại."
+          - id: "D"
+            answer: "Chạy benchmark CPU cho từng ứng dụng riêng lẻ."
+            explanation: "Sai vì đo hiệu năng CPU cục bộ không kiểm tra được tính tương thích của cấu trúc dữ liệu hay hành vi giao tiếp giữa các dịch vụ."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một chính sách BACKWARD compatibility của Schema Registry thường yêu cầu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Schema cũ phải đọc được mọi bản ghi do writer mới tạo."
+            explanation: "Sai vì yêu cầu schema cũ đọc được dữ liệu của writer mới là định nghĩa của FORWARD compatibility, không phải BACKWARD."
+          - id: "B"
+            answer: "Producer mới chỉ được ghi vào queue được đánh số cao."
+            explanation: "Sai vì chính sách tương thích của Schema Registry quy định khả năng đọc/ghi giữa các phiên bản schema, không liên quan đến việc đánh số queue."
+          - id: "C"
+            answer: "Consumer cũ phải thực thi mọi thao tác RPC được thêm."
+            explanation: "Sai vì Schema Registry kiểm soát tương thích cấu trúc dữ liệu message (như thêm field có default), không ép consumer cũ thực thi RPC mới."
+          - id: "D"
+            answer: "Schema mới phải đọc được dữ liệu do writer cũ tạo."
+            explanation: "Đúng vì BACKWARD compatibility bảo đảm consumer dùng phiên bản schema mới có thể giải mã và xử lý trọn vẹn dữ liệu đã được producer dùng schema cũ ghi trước đó."
+        correctAnswerId: "D"

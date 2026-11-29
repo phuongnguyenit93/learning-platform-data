@@ -1,0 +1,598 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Webhook, Đăng ký Sự kiện và Payload Envelope"
+    questions:
+      - index: 0
+        question: "Webhook khác polling HTTP định kỳ ở điểm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Provider POST tới URL đã đăng ký khi xảy ra sự kiện."
+            explanation: "Đúng vì webhook theo cơ chế push: ngay khi có sự kiện phát sinh, provider chủ động gửi HTTP `POST` chứa payload tới callback URL mà consumer đã đăng ký."
+          - id: B
+            answer: "Consumer duy trì HTTP GET để lấy bản ghi mới."
+            explanation: "Sai vì việc consumer chủ động gửi HTTP `GET` lặp đi lặp lại để kiểm tra dữ liệu mới chính là mô hình polling, không phải webhook."
+          - id: C
+            answer: "Client tự gọi API để kiểm tra sự kiện mới theo chu kỳ."
+            explanation: "Sai vì gọi API định kỳ theo chu kỳ để hỏi có thay đổi hay chưa là định nghĩa của polling định kỳ."
+          - id: D
+            answer: "Consumer tự đọc message bằng kết nối đến broker."
+            explanation: "Sai vì kết nối trực tiếp tới message broker nội bộ là mô hình messaging queue/broker, khác với tích hợp qua HTTP callback của webhook."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi tạo subscription webhook, cặp thông tin nào thường cần cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên message queue và số partition của broker."
+            explanation: "Sai vì tên queue và số partition là chi tiết hạ tầng nội bộ của broker chứ không phải cấu hình đăng ký HTTP webhook giữa hai bên."
+          - id: B
+            answer: "Tên bảng database và chỉ mục dữ liệu provider."
+            explanation: "Sai vì cấu trúc bảng và chỉ mục database thuộc lưu trữ nội bộ của provider, không được phơi bày hay cấu hình khi đăng ký webhook."
+          - id: C
+            answer: "URL callback và những loại sự kiện muốn nhận."
+            explanation: "Đúng vì provider cần biết endpoint HTTP đích (callback URL) để gửi request và danh sách event type đã đăng ký để lọc đúng sự kiện cần phát."
+          - id: D
+            answer: "Địa chỉ máy chủ và tài khoản nội bộ provider."
+            explanation: "Sai vì subscription webhook cấu hình điểm nhận bên phía consumer và danh mục sự kiện, không cấp tài khoản nội bộ của provider."
+        correctAnswerId: C
+      - index: 2
+        question: "Payload webhook có event envelope; bộ trường nào phù hợp để mô tả sự kiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP status, cache key, cookie và body response."
+            explanation: "Sai vì đây là các thông tin giao thức của HTTP response hoặc trình duyệt, không phải metadata chuẩn trong event envelope của webhook."
+          - id: B
+            answer: "Event ID, event type, occurredAt và payload."
+            explanation: "Đúng vì event envelope chuẩn cần định danh duy nhất `eventId` (để truy dấu/chống trùng), loại sự kiện `eventType`, thời điểm phát sinh `occurredAt` và dữ liệu nghiệp vụ `payload`."
+          - id: C
+            answer: "Database host, port, table name và transaction ID."
+            explanation: "Sai vì chi tiết kết nối database nội bộ của provider không nên đưa vào hợp đồng sự kiện webhook gửi ra ngoài."
+          - id: D
+            answer: "CPU load, thread ID, số kết nối và thời gian GC."
+            explanation: "Sai vì đây là các chỉ số tài nguyên hệ thống (JVM/OS metrics), không mô tả sự kiện nghiệp vụ cho bên nhận webhook."
+        correctAnswerId: B
+      - index: 3
+        question: "Để nhận ra một sự kiện được provider gửi lại, receiver nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ IP nguồn mà HTTP request đang sử dụng."
+            explanation: "Sai vì nhiều lượt gửi của cùng một sự kiện hoặc các sự kiện khác nhau có thể đi qua cùng IP hoặc đổi IP khi dùng load balancer/NAT."
+          - id: B
+            answer: "Thời điểm request đến server ở lần nhận hiện tại."
+            explanation: "Sai vì mỗi lần provider retry sẽ đến server ở một thời điểm mới khác nhau, không thể dùng để nhận diện hai lần gửi là cùng một sự kiện."
+          - id: C
+            answer: "Định danh kết nối TCP của lượt gửi đến hiện tại."
+            explanation: "Sai vì mỗi lần retry thường mở một kết nối TCP mới hoặc đi qua proxy khác nhau nên thông tin kết nối không ổn định."
+          - id: D
+            answer: "Event ID ổn định qua các lượt gửi cùng sự kiện."
+            explanation: "Đúng vì provider giữ nguyên cùng một `eventId` cho mọi lần giao lại của sự kiện đó, giúp receiver đối chiếu để phát hiện bản trùng."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Xác thực Chữ ký HMAC, Chống Replay và Quay vòng Khóa"
+    questions:
+      - index: 0
+        question: "Provider ký HMAC trực tiếp trên byte của HTTP body. Receiver phải xác minh ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tính HMAC trên byte body gốc mà provider ký."
+            explanation: "Đúng vì HMAC rất nhạy cảm với từng byte; chỉ cần khác khoảng trắng, thứ tự key hay encoding là giá trị băm sẽ đổi hoàn toàn, nên phải tính trực tiếp trên raw request body bytes."
+          - id: B
+            answer: "Chỉ dùng giá trị `eventId` thay cho toàn bộ body."
+            explanation: "Sai vì chỉ kiểm tra `eventId` không khớp với dữ liệu đầu vào mà provider đã ký và cũng không bảo vệ toàn vẹn nội dung payload."
+          - id: C
+            answer: "Chỉ lấy các query parameter để tính chữ ký HMAC."
+            explanation: "Sai vì chữ ký được provider tạo trên byte của HTTP body chứ không phải trên query string."
+          - id: D
+            answer: "Tạo JSON mới từ object rồi tính HMAC trên JSON đó."
+            explanation: "Sai vì parse JSON thành object rồi serialize lại có thể thay đổi thứ tự field, khoảng trắng hoặc định dạng số/Unicode, làm sai lệch chữ ký HMAC."
+        correctAnswerId: A
+      - index: 1
+        question: "HMAC dùng thành phần nào để xác thực tính toàn vẹn thông điệp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chứng chỉ TLS tự sinh cho mỗi lần HTTP callback."
+            explanation: "Sai vì chứng chỉ TLS dùng cho tầng truyền tải kết nối mạng, không phải cơ chế tạo mã xác thực thông điệp HMAC trên payload."
+          - id: B
+            answer: "Khóa công khai của provider và chữ ký bất đối xứng."
+            explanation: "Sai vì xác thực bằng cặp khóa công khai/riêng tư là chữ ký số bất đối xứng (như RSA/ECDSA), trong khi HMAC dùng khóa bí mật đối xứng chia sẻ."
+          - id: C
+            answer: "Mã băm của payload không cần bí mật chia sẻ."
+            explanation: "Sai vì mã băm thuần (như SHA-256 không khóa) ai cũng tính lại được sau khi sửa payload, không chứng minh được nguồn gửi hợp lệ."
+          - id: D
+            answer: "Hàm băm kết hợp khóa bí mật chia sẻ giữa hai bên."
+            explanation: "Đúng vì HMAC (Hash-based Message Authentication Code) kết hợp hàm băm mật mã với shared secret mà chỉ provider và receiver biết để xác thực cả nguồn gửi lẫn tính toàn vẹn."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi so sánh chữ ký HMAC kỳ vọng với chữ ký nhận được, cách nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So sánh byte tuần tự và dừng ở byte sai đầu tiên."
+            explanation: "Sai vì dừng sớm ở byte khác biệt đầu tiên tạo ra chênh lệch thời gian phản hồi, dễ bị khai thác qua timing side-channel attack."
+          - id: B
+            answer: "Dùng so sánh constant-time để giảm rò rỉ thời gian."
+            explanation: "Đúng vì so sánh theo thời gian hằng định (như `MessageDigest.isEqual`) luôn duyệt hết toàn bộ mảng byte bất kể sai ở vị trí nào, tránh rò rỉ thông tin qua thời gian thực thi."
+          - id: C
+            answer: "Giải mã chữ ký thành chuỗi rồi bỏ qua ký tự khác."
+            explanation: "Sai vì HMAC là mã băm một chiều (không giải mã được) và bỏ qua ký tự sai sẽ làm mất ý nghĩa kiểm tra toàn vẹn chữ ký."
+          - id: D
+            answer: "Chỉ so sánh một phần đầu của giá trị chữ ký."
+            explanation: "Sai vì chỉ đối chiếu một phần đầu làm giảm mạnh độ dài hiệu dụng của chữ ký và tăng nguy cơ giả mạo/va chạm."
+        correctAnswerId: B
+      - index: 3
+        question: "Receiver muốn giảm nguy cơ replay của request đã ký hợp lệ. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận mọi timestamp khi chữ ký HMAC hợp lệ."
+            explanation: "Sai vì nếu chấp nhận vô thời hạn, kẻ tấn công có thể chặn bắt một request hợp lệ rồi gửi lại sau đó nhiều ngày mà vẫn vượt qua kiểm tra HMAC."
+          - id: B
+            answer: "Kiểm tra timestamp theo cửa sổ thời gian cho phép."
+            explanation: "Đúng vì gắn timestamp vào dữ liệu được ký HMAC và chỉ chấp nhận request nằm trong cửa sổ dung sai hợp lý (ví dụ vài phút) giúp từ chối các gói tin bị phát lại muộn."
+          - id: C
+            answer: "Lưu trữ chữ ký ở header nhưng bỏ qua hạn sử dụng."
+            explanation: "Sai vì chỉ đọc chữ ký mà không kiểm tra độ mới của timestamp vẫn không ngăn được request cũ bị gửi lại."
+          - id: D
+            answer: "Chỉ dựa vào TLS mà không kiểm tra thời điểm nhận."
+            explanation: "Sai vì TLS bảo vệ đường truyền trong phiên kết nối nhưng không tự động chặn việc gửi lại một HTTP webhook payload đã bị rò rỉ hoặc replay ở tầng ứng dụng."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi quay vòng shared secret của webhook, phương án nào giảm gián đoạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tái dùng một khóa duy nhất mãi cho mọi provider."
+            explanation: "Sai vì không quay vòng khóa làm tăng rủi ro khi lộ secret và dùng chung một khóa cho mọi provider khiến một nơi lộ ảnh hưởng tất cả."
+          - id: B
+            answer: "Ngừng kiểm tra HMAC trong suốt quá trình đổi."
+            explanation: "Sai vì tắt kiểm tra HMAC tạo ra khoảng trống bảo mật nghiêm trọng cho phép bất kỳ ai gửi request giả mạo."
+          - id: C
+            answer: "Chấp nhận có giới hạn cả khóa cũ và khóa mới."
+            explanation: "Đúng vì cấu hình giai đoạn chuyển tiếp cho phép receiver xác minh hợp lệ bằng cả secret mới lẫn secret cũ (có thời hạn thu hồi) giúp đổi khóa không rớt webhook đang bay."
+          - id: D
+            answer: "Đổi khóa ngay mà không báo cho phía còn lại."
+            explanation: "Sai vì đổi khóa đột ngột một phía sẽ khiến toàn bộ webhook gửi trong lúc chuyển đổi bị từ chối xác thực HMAC."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Giao nhận HTTP Webhook, Timeout và Chiến lược Retry"
+    questions:
+      - index: 0
+        question: "Endpoint nhận webhook cần phản hồi nhanh nhưng xử lý sự kiện mất nhiều thời gian. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu bền vào queue trước khi trả HTTP thành công."
+            explanation: "Đúng vì xác thực request rồi ghi nhận bền vững sự kiện vào hàng đợi/outbox giúp phản hồi HTTP `2xx` nhanh chóng cho sender mà vẫn bảo đảm worker xử lý không mất dữ liệu."
+          - id: B
+            answer: "Đợi toàn bộ bước nghiệp vụ hoàn tất rồi mới trả lời."
+            explanation: "Sai vì xử lý nghiệp vụ nặng đồng bộ ngay trong request dễ làm sender bị timeout và kích hoạt retry lặp lại liên tục."
+          - id: C
+            answer: "Thực hiện các lần retry của provider trong HTTP handler."
+            explanation: "Sai vì logic retry giao nhận webhook nằm ở phía provider/sender, không phải để HTTP handler của receiver tự thực hiện thay."
+          - id: D
+            answer: "Trả thành công ngay trước khi lưu bất kỳ thông tin nào."
+            explanation: "Sai vì trả `2xx` khi dữ liệu mới nằm trên RAM sẽ làm mất vĩnh viễn sự kiện nếu tiến trình crash trước khi xử lý xong."
+        correctAnswerId: A
+      - index: 1
+        question: "Ý nghĩa thông thường của HTTP 2xx với webhook sender là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Event đã được loại khỏi mọi queue của provider."
+            explanation: "Sai vì provider có thể vẫn lưu lịch sử giao nhận hoặc trạng thái sự kiện ở phía mình; `2xx` chỉ là phản hồi từ phía receiver."
+          - id: B
+            answer: "Receiver đã xử lý trọn mọi bước nghiệp vụ về sau."
+            explanation: "Sai vì nhiều receiver nhận webhook bất đồng bộ (trả `200`/`202` sau khi đưa vào queue), nên `2xx` không đồng nghĩa mọi nghiệp vụ hạ nguồn đã chạy xong."
+          - id: C
+            answer: "Receiver báo đã tiếp nhận request theo giao thức."
+            explanation: "Đúng vì theo quy ước HTTP webhook, mã `2xx` báo cho sender biết receiver đã nhận thành công request và không cần lên lịch retry cho lần giao này."
+          - id: D
+            answer: "Provider cam kết sẽ gửi lại request trong vài phút."
+            explanation: "Sai vì khi nhận `2xx`, provider coi lần giao nhận đã thành công và dừng retry, không lên lịch gửi lại."
+        correctAnswerId: C
+      - index: 2
+        question: "Sender gửi webhook bị timeout và không nhận response. Suy luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Receiver chắc chắn đã xóa toàn bộ dữ liệu của sự kiện."
+            explanation: "Sai vì timeout chỉ cho biết sender chưa nhận được response đúng hạn, không có cơ sở kết luận receiver đã xóa dữ liệu."
+          - id: B
+            answer: "Receiver có thể đã xử lý dù sender bị timeout."
+            explanation: "Đúng vì request có thể đã tới và được receiver xử lý xong, nhưng response bị mất trên mạng hoặc về chậm hơn ngưỡng timeout của sender."
+          - id: C
+            answer: "Receiver bắt buộc phải gửi event mới có ID khác."
+            explanation: "Sai vì receiver là bên nhận webhook chứ không phát sinh lại event mới; sender khi retry cũng phải giữ nguyên `eventId` cũ."
+          - id: D
+            answer: "Receiver chắc chắn chưa đọc bất kỳ byte nào từ request."
+            explanation: "Sai vì lỗi timeout hoàn toàn có thể xảy ra ở chiều response sau khi receiver đã đọc và xử lý xong body."
+        correctAnswerId: B
+      - index: 3
+        question: "Với lỗi mạng tạm thời, lịch retry webhook nào phù hợp để tránh dồn tải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry theo khoảng cố định giống nhau ở mọi sender."
+            explanation: "Sai vì chu kỳ cố định giống nhau khiến các lần retry của nhiều request lỗi tiếp tục va vào cùng một thời điểm."
+          - id: B
+            answer: "Retry liên tục ngay lập tức với số lần không giới hạn."
+            explanation: "Sai vì retry ngay không giới hạn sẽ làm sập thêm endpoint đích đang yếu hoặc quá tải."
+          - id: C
+            answer: "Retry tất cả phản hồi 4xx liên tục đến khi nhận 2xx."
+            explanation: "Sai vì các lỗi `4xx` như `400`, `401`, `404` thường là lỗi cố định phía request/cấu hình, thử lại cũng không thành công (ngoại trừ một số trường hợp đặc biệt như `429`)."
+          - id: D
+            answer: "Retry giới hạn với exponential backoff và jitter."
+            explanation: "Đúng vì exponential backoff giãn thưa thời gian chờ sau mỗi lần thất bại, jitter phân tán thời điểm gửi lại và giới hạn số lần giúp bảo vệ cả sender lẫn receiver."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi webhook endpoint quá tải tạm thời, phản hồi nào giúp sender điều chỉnh retry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP 301 đến chính endpoint đang quá tải."
+            explanation: "Sai vì `301 Moved Permanently` là mã chuyển hướng URI vĩnh viễn, không biểu thị tình trạng quá tải tạm thời."
+          - id: B
+            answer: "HTTP 200 rồi bỏ request để tránh nghẽn queue."
+            explanation: "Sai vì trả `200` khiến sender tưởng đã giao thành công và không retry lại nữa, dẫn tới mất sự kiện."
+          - id: C
+            answer: "HTTP 400 kèm header xác thực không hợp lệ."
+            explanation: "Sai vì `400` báo lỗi cú pháp/request sai từ sender, thường khiến sender dừng retry thay vì đợi thử lại sau khi hết quá tải."
+          - id: D
+            answer: "Trả 503 và `Retry-After` nếu sender hỗ trợ."
+            explanation: "Đúng vì `503 Service Unavailable` báo endpoint tạm thời quá tải/không sẵn sàng và header `Retry-After` gợi ý khoảng thời gian sender nên đợi trước khi retry."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Idempotency, Thứ tự Sự kiện và Xử lý Đồng thời"
+    questions:
+      - index: 0
+        question: "Receiver có thể nhận trùng một event nhiều lần. Cách nào ngăn tác động nghiệp vụ lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số worker để các bản sao được xử lý song song."
+            explanation: "Sai vì xử lý song song các bản sao trùng mà không kiểm tra trùng lặp còn dễ khiến tác động nghiệp vụ bị thực thi nhiều lần hoặc race condition."
+          - id: B
+            answer: "Gắn timestamp mới để mỗi lần giao lại là event khác."
+            explanation: "Sai vì biến các lần giao lại thành event khác nhau sẽ làm receiver không thể nhận ra đây là bản trùng của cùng một sự kiện."
+          - id: C
+            answer: "Lưu event ID trong kho idempotency bền vững."
+            explanation: "Đúng vì lưu `eventId` đã xử lý vào kho bền vững (có ràng buộc duy nhất/TTL phù hợp) giúp phát hiện và bỏ qua an toàn các bản gửi lại sau khi khởi động lại hoặc qua nhiều replica."
+          - id: D
+            answer: "Xóa event ID sau mỗi lần chạy handler thành công."
+            explanation: "Sai vì nếu xóa `eventId` ngay sau khi chạy xong, lần retry đến muộn sau đó sẽ không thấy dấu vết cũ và xử lý lặp lại."
+        correctAnswerId: C
+      - index: 1
+        question: "Receiver vừa lưu event ID vừa cập nhật số dư. Cách nào tránh trạng thái ghi dở?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả 200 trước, sau đó xử lý cả hai thao tác không đồng bộ."
+            explanation: "Sai vì tách rời thành hai bước không đồng bộ vẫn có thể xảy ra lỗi giữa chừng khiến một thao tác thành công còn thao tác kia thất bại."
+          - id: B
+            answer: "Đặt hai thao tác ở các worker độc lập chạy song song."
+            explanation: "Sai vì chạy ở hai worker độc lập không có tính nguyên tử (atomicity); nếu worker cập nhật số dư lỗi thì `eventId` đã bị đánh dấu xử lý xong."
+          - id: C
+            answer: "Ghi dấu idempotency và cập nhật DB trong một transaction."
+            explanation: "Đúng vì gộp việc chèn `eventId` vào bảng idempotency và cập nhật số dư trong cùng một ACID transaction bảo đảm cả hai cùng commit hoặc cùng rollback."
+          - id: D
+            answer: "Lưu event ID vào cache rồi cập nhật DB khi có thời gian."
+            explanation: "Sai vì lưu cache tách rời khỏi DB transaction có thể làm mất đồng bộ nếu cache ghi xong nhưng DB lỗi hoặc ngược lại."
+        correctAnswerId: C
+      - index: 2
+        question: "Hai bản cập nhật cùng thực thể đến sai thứ tự. Receiver nên dựa vào đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự TCP packet của kết nối callback hiện tại."
+            explanation: "Sai vì hai sự kiện webhook thường đi trên hai HTTP request và kết nối TCP khác nhau nên tầng TCP không bảo đảm thứ tự giữa các sự kiện."
+          - id: B
+            answer: "Thời điểm worker được scheduler phân CPU."
+            explanation: "Sai vì thời điểm thread worker được OS cấp CPU mang tính phi tất định, không phản ánh thứ tự phát sinh sự kiện gốc ở provider."
+          - id: C
+            answer: "Thứ tự key xuất hiện trong JSON request body."
+            explanation: "Sai vì thứ tự các trường trong một đối tượng JSON không đại diện cho thứ tự thời gian hay phiên bản giữa hai sự kiện khác nhau."
+          - id: D
+            answer: "Sequence hoặc version của thực thể trong payload."
+            explanation: "Đúng vì kiểm tra số thứ tự `sequence` hoặc `version` tăng dần của thực thể giúp receiver phát hiện sự kiện đến muộn (stale event) để bỏ qua hoặc sắp xếp lại đúng trạng thái."
+        correctAnswerId: D
+      - index: 3
+        question: "Hai worker xử lý đồng thời event cùng một thực thể. Cách nào ngăn ghi đè state mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc trước state rồi luôn ghi lại không điều kiện."
+            explanation: "Sai vì ghi đè không điều kiện (blind write) khiến worker chậm chạy sau ghi đè trạng thái cũ lên trạng thái mới hơn."
+          - id: B
+            answer: "Tăng queue prefetch để worker nhận nhiều event hơn."
+            explanation: "Sai vì tăng prefetch chỉ đẩy thêm message về worker, không tạo cơ chế đồng bộ hay kiểm soát ghi đè giữa các worker."
+          - id: C
+            answer: "Dùng kiểm tra version nguyên tử khi cập nhật state."
+            explanation: "Đúng vì cập nhật có điều kiện theo `version` (như `UPDATE ... SET state = ?, version = ? WHERE id = ? AND version < ?` hoặc optimistic locking) bảo đảm bản ghi cũ không ghi đè bản mới một cách nguyên tử."
+          - id: D
+            answer: "Đổi tên event ID để mỗi worker có giá trị riêng."
+            explanation: "Sai vì đổi tên `eventId` không ngăn hai worker cùng cập nhật vào một thực thể trong database."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Hàng đợi Đệm tải, Backpressure, DLQ và Phân vùng"
+    questions:
+      - index: 0
+        question: "Sự kiện webhook đến theo đợt tăng vọt. Queue trung gian giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm mỗi event không bao giờ bị giao lại."
+            explanation: "Sai vì hàng đợi trung gian vẫn thường hoạt động theo cơ chế at-least-once nên receiver vẫn phải xử lý khả năng nhận trùng."
+          - id: B
+            answer: "Bảo đảm mọi event được xử lý đúng thời gian thực."
+            explanation: "Sai vì khi lượng sự kiện tăng vọt, queue đệm tạm các thông điệp lại nên độ trễ xử lý có thể tăng chứ không ép xử lý tức thời mọi lúc."
+          - id: C
+            answer: "Loại hẳn nhu cầu xác thực chữ ký trên request."
+            explanation: "Sai vì xác thực chữ ký HMAC vẫn phải thực hiện ngay tại HTTP endpoint tiếp nhận trước khi đẩy vào queue."
+          - id: D
+            answer: "Đệm tải để worker xử lý theo năng lực sẵn có."
+            explanation: "Đúng vì queue đóng vai trò bộ đệm hấp thụ xung tải (spike) ở đầu vào HTTP để các worker tiêu thụ đều đặn theo đúng công suất DB và hệ thống hạ nguồn."
+        correctAnswerId: D
+      - index: 1
+        question: "Worker webhook bắt đầu gây quá tải database. Giải pháp backpressure nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn concurrency và dung lượng queue chờ."
+            explanation: "Đúng vì giới hạn số lượng worker chạy đồng thời (concurrency/prefetch) và đặt ngưỡng dung lượng hàng đợi giúp giảm áp lực lên database và tạo tín hiệu điều tiết ngược (như `429`/`503`) khi cần."
+          - id: B
+            answer: "Tăng vô hạn số worker để xử lý sự kiện thật nhanh."
+            explanation: "Sai vì tăng worker không giới hạn sẽ mở thêm nhiều kết nối và truy vấn đồng thời làm database sập nhanh hơn."
+          - id: C
+            answer: "Tắt mọi giới hạn số message đang xử lý song song."
+            explanation: "Sai vì bỏ giới hạn xử lý song song làm mất kiểm soát tải đi xuống database."
+          - id: D
+            answer: "Cho phép mỗi retry tạo bản sao event mới trong DB."
+            explanation: "Sai vì tạo bản sao cho mỗi retry vừa gây phình dữ liệu vừa tăng thêm tải ghi vào database đang quá tải."
+        correctAnswerId: A
+      - index: 2
+        question: "Sự kiện lỗi liên tục sau số lần thử tối đa nên được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn đưa lại vào đầu queue xử lý chính không giới hạn."
+            explanation: "Sai vì đẩy mãi message hỏng (poison message) vào đầu queue chính sẽ lặp vô tận, đốt tài nguyên và chặn các sự kiện hợp lệ phía sau."
+          - id: B
+            answer: "Chuyển sang dead-letter queue để điều tra lỗi."
+            explanation: "Đúng vì đưa sang DLQ giúp cách ly thông điệp lỗi khỏi luồng chính, giữ nguyên payload và metadata lỗi để kỹ sư phân tích và phát lại sau khi khắc phục."
+          - id: C
+            answer: "Bỏ log và xóa message vì retry đã hết số lần."
+            explanation: "Sai vì âm thầm xóa message mà không lưu vết sẽ làm mất dữ liệu sự kiện và không thể điều tra nguyên nhân sự cố."
+          - id: D
+            answer: "Thử lại ngay mà không lưu thông tin thất bại."
+            explanation: "Sai vì đã vượt quá số lần retry tối đa cho phép mà vẫn tiếp tục thử lại ngay sẽ tạo vòng lặp lỗi vô ích."
+        correctAnswerId: B
+      - index: 3
+        question: "Cần xử lý theo thứ tự từng đơn hàng khi có nhiều worker. Thiết kế nào hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Partition theo order ID rồi xử lý tuần tự từng phần."
+            explanation: "Đúng vì dùng `orderId` làm partition/routing key bảo đảm mọi sự kiện của cùng một đơn hàng luôn rơi vào cùng một partition và được xử lý tuần tự bởi một consumer tại một thời điểm."
+          - id: B
+            answer: "Phân tán event ngẫu nhiên vào mọi worker đang rảnh."
+            explanation: "Sai vì phân tán ngẫu nhiên sẽ khiến hai sự kiện liên tiếp của cùng một đơn hàng bị hai worker xử lý sai thứ tự."
+          - id: C
+            answer: "Chỉ dựa vào timestamp HTTP request trên mỗi node."
+            explanation: "Sai vì đồng hồ giữa các node có thể lệch nhau và timestamp không ngăn được các worker chạy song song làm đảo thứ tự cập nhật."
+          - id: D
+            answer: "Chỉ tăng số lượng consumer trên cùng một queue."
+            explanation: "Sai vì tăng thêm consumer đọc chung một queue không chia vùng mà thậm chí làm tăng mức độ chạy song song gây xáo trộn thứ tự giữa các sự kiện."
+        correctAnswerId: A
+  - groupID: 6
+    groupName: "Triển khai và Bảo mật Webhook trong Ứng dụng Spring"
+    questions:
+      - index: 0
+        question: "Trong Spring MVC, cách nào thường khai báo endpoint nhận POST webhook JSON?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@PostMapping` và nhận payload bằng `@RequestBody`."
+            explanation: "Đúng vì webhook gửi HTTP `POST` kèm payload trong request body, nên controller Spring MVC dùng `@PostMapping` kết hợp `@RequestBody` để ánh xạ endpoint và đọc thân request."
+          - id: B
+            answer: "Dùng `@EventListener` và đọc URL từ Spring Context."
+            explanation: "Sai vì `@EventListener` dùng để lắng nghe application event nội bộ trong Spring `ApplicationContext`, không tạo HTTP endpoint nhận webhook từ bên ngoài."
+          - id: C
+            answer: "Dùng `@GetMapping` và đọc body từ query parameter."
+            explanation: "Sai vì webhook gửi sự kiện bằng `POST` kèm request body chứ không dùng HTTP `GET` hay nhồi payload vào query parameter."
+          - id: D
+            answer: "Dùng `@Scheduled` và gọi URL provider theo chu kỳ."
+            explanation: "Sai vì `@Scheduled` chạy tác vụ định kỳ kiểu polling từ phía client, trái với cơ chế thụ động nhận HTTP push của webhook."
+        correctAnswerId: A
+      - index: 1
+        question: "Spring MVC cần kiểm tra HMAC dựa trên body gốc. Kiểu tham số nào thuận tiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận `@PathVariable String` làm nội dung đã được ký."
+            explanation: "Sai vì `@PathVariable` chỉ trích xuất giá trị từ đường dẫn URL chứ không đọc phần HTTP request body."
+          - id: B
+            answer: "Nhận `@RequestParam Map` thay mọi byte trong body."
+            explanation: "Sai vì `@RequestParam` đọc tham số query/form-data, không lấy được raw JSON payload bytes nguyên vẹn."
+          - id: C
+            answer: "Dùng `@RequestBody byte[]` để lấy byte body gốc."
+            explanation: "Đúng vì `@RequestBody byte[]` giữ nguyên chuỗi byte thô đúng như trên đường truyền (không bị Jackson parse/re-serialize), giúp tính HMAC khớp chính xác với provider rồi mới parse JSON sau."
+          - id: D
+            answer: "Nhận `@ModelAttribute` rồi serialize lại thành JSON."
+            explanation: "Sai vì `@ModelAttribute` bind dữ liệu form/query vào object và việc serialize lại thành JSON sẽ làm thay đổi byte gốc so với request ban đầu."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi đã lưu bền vững webhook để xử lý bất đồng bộ, HTTP status nào có thể phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP 500 vì worker chưa xử lý xong dữ liệu."
+            explanation: "Sai vì trả `500` sẽ khiến provider hiểu là server lỗi và gửi lại webhook liên tục dù sự kiện đã được lưu bền vững."
+          - id: B
+            answer: "HTTP 202 để báo request đã được nhận xử lý."
+            explanation: "Đúng vì `202 Accepted` thể hiện chính xác ngữ nghĩa: request hợp lệ đã được tiếp nhận vào hàng đợi bền vững để xử lý bất đồng bộ ở nền."
+          - id: C
+            answer: "HTTP 409 vì event đã được tiếp nhận vào queue."
+            explanation: "Sai vì `409 Conflict` biểu thị xung đột trạng thái lỗi chứ không phải tín hiệu tiếp nhận thành công."
+          - id: D
+            answer: "HTTP 404 vì xử lý nghiệp vụ chưa bắt đầu thực hiện."
+            explanation: "Sai vì `404 Not Found` báo không tìm thấy endpoint webhook, khiến sender coi việc giao nhận thất bại."
+        correctAnswerId: B
+      - index: 3
+        question: "Webhook có chữ ký HMAC hợp lệ có tự ngăn được replay hoàn toàn không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; vẫn cần chống replay và xử lý idempotent."
+            explanation: "Đúng vì bản thân chữ ký HMAC vẫn giữ nguyên giá trị hợp lệ nếu cùng một HTTP request bị gửi lặp lại; cần kiểm tra cửa sổ timestamp và lưu `eventId` idempotent."
+          - id: B
+            answer: "Có, vì HMAC bảo đảm event ID tự động được tăng."
+            explanation: "Sai vì HMAC là hàm băm kiểm tra toàn vẹn dựa trên nội dung đầu vào, không có cơ chế tự tăng hay kiểm tra tính duy nhất của `eventId`."
+          - id: C
+            answer: "Có, vì TLS luôn đổi nội dung chữ ký HMAC ở mọi lần."
+            explanation: "Sai vì TLS mã hóa ở tầng truyền tải, không làm thay đổi giá trị chữ ký HMAC do ứng dụng đặt trong header."
+          - id: D
+            answer: "Có, vì HMAC sẽ thay đổi mỗi khi một request được gửi."
+            explanation: "Sai vì nếu cùng một body và timestamp cũ bị gửi lại, giá trị HMAC của nó vẫn hoàn toàn giống hệt và vẫn hợp lệ."
+        correctAnswerId: A
+      - index: 4
+        question: "Test bảo mật nào giúp xác minh receiver từ chối payload bị sửa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa một byte body nhưng giữ nguyên chữ ký cũ."
+            explanation: "Đúng vì chỉnh sửa chỉ 1 byte trong body mà giữ nguyên header chữ ký cũ mô phỏng tấn công giả mạo dữ liệu; receiver chuẩn bắt buộc phải từ chối (ví dụ `401`/`403`) do HMAC không khớp."
+          - id: B
+            answer: "Gửi cùng body và chữ ký qua hai connection khác."
+            explanation: "Sai vì gửi cùng dữ liệu qua hai kết nối khác nhau chỉ kiểm tra tính tái sử dụng/replay hoặc idempotency, không kiểm tra phát hiện payload bị sửa đổi."
+          - id: C
+            answer: "Đổi tên header log mà không gửi request mới."
+            explanation: "Sai vì đổi tên trường ghi log nội bộ không gửi request tới endpoint nên không kiểm chứng được cơ chế xác minh HMAC."
+          - id: D
+            answer: "Gửi request có body nguyên vẹn với chữ ký hợp lệ."
+            explanation: "Sai vì đây là test kịch bản hợp lệ (happy path), không kiểm chứng được khả năng phát hiện và từ chối payload bị can thiệp."
+        correctAnswerId: A
+      - index: 5
+        question: "Nên lưu khóa bí mật HMAC phục vụ webhook Spring ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong URL callback để sender có thể nhận biết khóa."
+            explanation: "Sai vì đưa secret vào URL callback làm lộ khóa bí mật trong access log, proxy, trình duyệt và cấu hình tích hợp."
+          - id: B
+            answer: "Trong source code để các instance dùng cùng một khóa."
+            explanation: "Sai vì hardcode secret trong source code làm lộ khóa qua Git repository và khiến việc quay vòng khóa phải build/deploy lại mã nguồn."
+          - id: C
+            answer: "Trong response 2xx trả về để client lưu lại khóa."
+            explanation: "Sai vì không bao giờ được trả khóa bí mật trong HTTP response; cả hai bên phải được cấp cấu hình bí mật qua kênh quản trị an toàn."
+          - id: D
+            answer: "Trong secret manager hoặc cấu hình được bảo vệ."
+            explanation: "Đúng vì lưu ở secret manager (Vault, KMS/Secrets Manager) hoặc biến môi trường được mã hóa/bảo vệ tách rời mã nguồn giúp bảo mật khóa và hỗ trợ xoay vòng khóa dễ dàng."
+        correctAnswerId: D
+  - groupID: 7
+    groupName: "Quan sát Luồng Webhook, Tiến hóa Schema và Đa Replica"
+    questions:
+      - index: 0
+        question: "Để phát hiện sự cố webhook bị tồn đọng, nên thu thập bộ metric nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên class xử lý, số annotation và độ dài URL."
+            explanation: "Sai vì đây là thông tin tĩnh về mã nguồn/cấu hình, không phản ánh tình trạng vận hành hay tắc nghẽn của luồng webhook."
+          - id: B
+            answer: "Theo dõi pending, retry, lỗi và độ trễ xử lý."
+            explanation: "Đúng vì các chỉ số số lượng event đang chờ (pending/queue depth), tỷ lệ retry, số lỗi vào DLQ và độ trễ (latency) cho thấy trực tiếp tình trạng ùn ứ hoặc suy giảm xử lý."
+          - id: C
+            answer: "Số endpoint HTTP public và số dependency Maven."
+            explanation: "Sai vì số lượng endpoint và thư viện phụ thuộc không đo lường được lưu lượng hay tình trạng tồn đọng sự kiện lúc chạy."
+          - id: D
+            answer: "Tổng số file Java, package và số lần chạy Gradle."
+            explanation: "Sai vì số liệu về cấu trúc dự án và build không giúp giám sát sức khỏe của pipeline tiếp nhận và xử lý webhook."
+        correctAnswerId: B
+      - index: 1
+        question: "Để tra cứu xuyên suốt một lần giao webhook và xử lý queue, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ghi IP provider và bỏ toàn bộ correlation ID."
+            explanation: "Sai vì IP provider dùng chung cho hàng nghìn request khác nhau, không thể ghép nối chính xác một webhook từ lúc nhận HTTP tới lúc worker chạy xong."
+          - id: B
+            answer: "Chỉ đặt tên queue cố định cho tất cả các lượt gửi."
+            explanation: "Sai vì tên queue cố định chỉ cho biết kênh vận chuyển, không phân biệt được từng sự kiện cụ thể trong log."
+          - id: C
+            answer: "Gán một request ID mới nhưng không truyền cho worker."
+            explanation: "Sai vì nếu không lan truyền ID/trace context qua message sang worker thì chuỗi truy vết sẽ bị đứt gãy ngay tại ranh giới queue."
+          - id: D
+            answer: "Giữ event ID hoặc trace context qua các bước xử lý."
+            explanation: "Đúng vì đính kèm `eventId` và trace/correlation context từ HTTP controller vào metadata của message rồi đưa vào log/MDC của worker giúp truy dấu xuyên suốt toàn bộ vòng đời sự kiện."
+        correctAnswerId: D
+      - index: 2
+        question: "Provider bổ sung field tùy chọn vào payload webhook. Receiver nên thiết kế schema thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu đổi URL callback sau mỗi field bổ sung."
+            explanation: "Sai vì ép đổi URL callback cho mỗi thay đổi bổ sung tương thích ngược gây tốn kém vận hành không cần thiết."
+          - id: B
+            answer: "Cho phép field không biết và giữ field cũ ổn định."
+            explanation: "Đúng vì thiết kế theo nguyên tắc tolerant reader (ví dụ bỏ qua unknown JSON properties) giúp receiver không bị lỗi deserialize khi provider thêm field tùy chọn mới."
+          - id: C
+            answer: "Từ chối mọi field mới vì payload phải luôn cố định."
+            explanation: "Sai vì từ chối các trường mở rộng mới sẽ khiến receiver bị hỏng ngay khi provider tiến hóa payload theo hướng tương thích ngược."
+          - id: D
+            answer: "Luôn parse bằng danh sách field đóng không thể mở rộng."
+            explanation: "Sai vì cấu hình strict/closed schema không cho phép field lạ sẽ làm vỡ tích hợp mỗi khi provider bổ sung thông tin mới."
+        correctAnswerId: B
+      - index: 3
+        question: "Nhiều replica Spring cùng nhận retry của một event. Điều gì giúp chống xử lý trùng toàn cụm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dựa vào HTTP keep-alive giữa sender và receiver."
+            explanation: "Sai vì HTTP keep-alive chỉ tái sử dụng kết nối TCP ở mức transport, các lượt retry vẫn có thể được load balancer định tuyến sang các replica khác nhau."
+          - id: B
+            answer: "Mỗi replica lưu một tập event ID trong RAM riêng."
+            explanation: "Sai vì bộ nhớ RAM cục bộ không chia sẻ giữa các replica; bản retry rơi sang replica khác sẽ không thấy `eventId` đã lưu và xử lý trùng."
+          - id: C
+            answer: "Dùng kho idempotency chia sẻ có ràng buộc duy nhất."
+            explanation: "Đúng vì lưu `eventId` vào kho dùng chung (như bảng DB với `UNIQUE` constraint hoặc kho nguyên tử chia sẻ) bảo đảm mọi replica đều nhìn thấy cùng một trạng thái chống trùng."
+          - id: D
+            answer: "Định danh event bằng số lần khởi động của từng replica."
+            explanation: "Sai vì số lần khởi động của từng instance là trạng thái cục bộ riêng lẻ, không liên quan đến định danh duy nhất của sự kiện toàn cụm."
+        correctAnswerId: C

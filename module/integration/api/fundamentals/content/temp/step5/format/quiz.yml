@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Hợp đồng API, mô hình giao tiếp và phương thức HTTP"
+    questions:
+      - index: 0
+        question: "Trong tích hợp hệ thống, API đóng vai trò hợp đồng giao tiếp như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Công bố sơ đồ triển khai máy chủ nội bộ"
+            explanation: "Sai vì sơ đồ hạ tầng nội bộ thuộc chi tiết triển khai phía nhà cung cấp, không phải phần công bố trong hợp đồng API để bên gọi phụ thuộc."
+          - id: "B"
+            answer: "Quy định cách tổ chức mã nguồn của các bên"
+            explanation: "Sai vì cấu trúc mã nguồn nội bộ của mỗi hệ thống được đóng gói độc lập; API chỉ chuẩn hóa giao diện giao tiếp bên ngoài."
+          - id: "C"
+            answer: "Công bố cách gọi, dữ liệu vào ra và mã lỗi"
+            explanation: "Đúng vì hợp đồng API định nghĩa rõ điểm gọi, định dạng dữ liệu vào ra và mã lỗi để các hệ thống tích hợp giao tiếp nhất quán mà không phụ thuộc nội bộ của nhau."
+          - id: "D"
+            answer: "Quy định cơ chế lưu trữ dữ liệu của các bên"
+            explanation: "Sai vì cơ chế lưu trữ dữ liệu là chi tiết nội tại phía sau API; thay đổi cơ sở dữ liệu không nên làm vỡ hợp đồng giao tiếp."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Mô hình request-response đồng bộ có đặc trưng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Server thông báo thay đổi mà không có yêu cầu mới"
+            explanation: "Sai vì việc server chủ động đẩy thông báo không cần request mới thuộc mô hình hướng sự kiện hoặc push, không phải request-response đồng bộ."
+          - id: "B"
+            answer: "Client gửi yêu cầu rồi chờ phản hồi của server"
+            explanation: "Đúng vì trong mô hình request-response đồng bộ, client gửi yêu cầu và chờ server xử lý xong để trả về phản hồi trực tiếp trên phiên gọi đó."
+          - id: "C"
+            answer: "Client đăng ký sự kiện để nhận thông báo về sau"
+            explanation: "Sai vì cơ chế đăng ký nhận thông báo về sau mô tả mô hình publish-subscribe hoặc webhook bất đồng bộ."
+          - id: "D"
+            answer: "Client gửi thông điệp và xử lý kết quả qua hàng đợi"
+            explanation: "Sai vì trao đổi qua hàng đợi thông điệp là mô hình truyền thông bất đồng bộ nhằm tách rời thời điểm gửi và xử lý."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi xây API hướng tài nguyên, cách thiết kế đường dẫn thường phù hợp nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng danh từ biểu diễn tài nguyên và tập tài nguyên"
+            explanation: "Đúng vì API hướng tài nguyên xem thực thể nghiệp vụ là trung tâm, nên đường dẫn dùng danh từ để định danh tập tài nguyên và từng tài nguyên cụ thể."
+          - id: "B"
+            answer: "Dùng tên thao tác cơ sở dữ liệu làm đường dẫn"
+            explanation: "Sai vì đưa tên thao tác cơ sở dữ liệu vào URL làm lộ chi tiết lưu trữ và không phản ánh mô hình tài nguyên chuẩn HTTP."
+          - id: "C"
+            answer: "Dùng tên hành động làm định danh cho mỗi tài nguyên"
+            explanation: "Sai vì dùng động từ hành động làm định danh đường dẫn mang phong cách RPC hơn là thiết kế hướng tài nguyên dùng phương thức HTTP để biểu thị hành động."
+          - id: "D"
+            answer: "Dùng mã trạng thái HTTP làm tên của từng tài nguyên"
+            explanation: "Sai vì mã trạng thái HTTP chỉ biểu thị kết quả phản hồi của server, không dùng để đặt tên cho tài nguyên trên URI."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Đặc điểm nào phù hợp với phương thức GET của HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu ghi đè toàn bộ tài nguyên đang tồn tại"
+            explanation: "Sai vì thao tác ghi đè toàn bộ tài nguyên tại URI xác định là ngữ nghĩa của phương thức PUT, không phải GET."
+          - id: "B"
+            answer: "Yêu cầu xóa tài nguyên sau khi đọc thành công"
+            explanation: "Sai vì xóa tài nguyên là chức năng của phương thức DELETE; GET phải an toàn và không làm thay đổi trạng thái tài nguyên."
+          - id: "C"
+            answer: "Yêu cầu tạo thêm tài nguyên sau mỗi lần truy cập"
+            explanation: "Sai vì tạo tài nguyên mới thường dùng POST (hoặc PUT với URI đích xác định), còn GET chỉ phục vụ truy vấn đọc dữ liệu."
+          - id: "D"
+            answer: "Yêu cầu lấy biểu diễn mà không chủ đích sửa dữ liệu"
+            explanation: "Đúng vì GET là phương thức an toàn (safe), chỉ dùng để lấy biểu diễn hiện tại của tài nguyên mà không có chủ đích làm thay đổi dữ liệu."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi server cấp ID cho đơn hàng mới, request nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "GET /orders với dữ liệu đơn hàng trong body"
+            explanation: "Sai vì GET dùng để đọc dữ liệu và theo chuẩn HTTP không nên mang body để tạo mới tài nguyên."
+          - id: "B"
+            answer: "POST /orders với dữ liệu đơn hàng trong body"
+            explanation: "Đúng vì POST lên tài nguyên tập hợp /orders là chuẩn phổ biến khi server chịu trách nhiệm sinh định danh mới cho đơn hàng được tạo."
+          - id: "C"
+            answer: "PUT /orders với dữ liệu đơn hàng trong body"
+            explanation: "Sai vì PUT thường gửi đến URI cụ thể của tài nguyên đã biết trước (như /orders/{id}) để tạo hoặc thay thế trọn vẹn tại vị trí đó."
+          - id: "D"
+            answer: "PATCH /orders với dữ liệu đơn hàng trong body"
+            explanation: "Sai vì PATCH dùng để cập nhật một phần tài nguyên đã tồn tại, không dùng để khởi tạo đơn hàng mới khi server cấp ID."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với PUT đến URI đã xác định, mô tả nào sát với ngữ nghĩa HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay trạng thái tài nguyên tại URI đã chỉ định"
+            explanation: "Đúng vì theo ngữ nghĩa HTTP, PUT thay thế toàn bộ trạng thái hiện tại của tài nguyên đích tại URI đã chỉ định bằng dữ liệu trong payload (hoặc tạo mới tại URI đó nếu chưa có)."
+          - id: "B"
+            answer: "Đổi một số trường theo một tài liệu cập nhật"
+            explanation: "Sai vì cập nhật một phần các trường dựa trên tài liệu mô tả thay đổi là ngữ nghĩa của phương thức PATCH, không phải PUT."
+          - id: "C"
+            answer: "Tìm tài nguyên dựa vào tham số lọc trong URI"
+            explanation: "Sai vì tìm kiếm hoặc lọc tài nguyên bằng tham số trên URI là nhiệm vụ của phương thức GET."
+          - id: "D"
+            answer: "Thêm một bản ghi mới sau mỗi lần gửi lại request"
+            explanation: "Sai vì thêm bản ghi mới sau mỗi lần gửi lại là đặc trưng không idempotent của POST, trong khi PUT có tính idempotent tại URI xác định."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi chỉ muốn áp dụng các thay đổi một phần lên tài nguyên, nên chọn cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng HEAD để ghi lại phần metadata thay đổi"
+            explanation: "Sai vì HEAD chỉ yêu cầu lấy phần headers giống GET mà không mang body để sửa đổi dữ liệu."
+          - id: "B"
+            answer: "Dùng GET với danh sách trường cần được sửa"
+            explanation: "Sai vì GET chỉ dùng để đọc dữ liệu và không được thiết kế để thực hiện thay đổi trạng thái tài nguyên."
+          - id: "C"
+            answer: "Dùng PATCH với nội dung mô tả các thay đổi"
+            explanation: "Đúng vì PATCH được chuẩn hóa cho cập nhật từng phần, cho phép gửi nội dung mô tả những thay đổi cần áp dụng lên tài nguyên hiện có."
+          - id: "D"
+            answer: "Dùng POST với toàn bộ dữ liệu tài nguyên hiện có"
+            explanation: "Sai vì gửi toàn bộ dữ liệu hiện có bằng POST vừa không đúng ngữ nghĩa cập nhật từng phần vừa không đảm bảo tính thay thế tại URI tài nguyên."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Tính idempotent của DELETE được hiểu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi lại DELETE sẽ không được ghi vào access log"
+            explanation: "Sai vì tính idempotent liên quan đến trạng thái tài nguyên và kết quả nghiệp vụ trên server, không ngăn việc hệ thống ghi nhận access log."
+          - id: "B"
+            answer: "Gửi lại DELETE sẽ phục hồi bản ghi đã xóa"
+            explanation: "Sai vì gửi lại DELETE không đảo ngược thao tác xóa trước đó; tài nguyên vẫn ở trạng thái đã bị xóa."
+          - id: "C"
+            answer: "Gửi lại DELETE trả cùng mã phản hồi ở từng lần"
+            explanation: "Sai vì các lần gọi lại có thể trả mã khác nhau (ví dụ 200/204 ở lần đầu và 404 ở lần sau), nhưng tính idempotent vẫn được giữ."
+          - id: "D"
+            answer: "Gửi lại DELETE có cùng hiệu ứng mong muốn cuối"
+            explanation: "Đúng vì tính idempotent của DELETE có nghĩa là thực hiện một hay nhiều lần liên tiếp đều đưa tài nguyên về cùng trạng thái kết thúc là không còn tồn tại."
+        correctAnswerId: "D"
+      - index: 8
+        question: "CORS trên trình duyệt chủ yếu kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự xử lý các request trong một HTTP session"
+            explanation: "Sai vì CORS không sắp xếp hay điều phối thứ tự thực thi các request trong phiên làm việc HTTP."
+          - id: "B"
+            answer: "Kiểu JSON mà server có thể gửi cho client"
+            explanation: "Sai vì định dạng nội dung phản hồi được thương lượng qua header như Accept và Content-Type, không phải chức năng của CORS."
+          - id: "C"
+            answer: "Quyền của API key đối với từng bản ghi dữ liệu"
+            explanation: "Sai vì phân quyền chi tiết của API key lên từng bản ghi thuộc tầng xác thực và phân quyền phía server."
+          - id: "D"
+            answer: "Quyền mã web ở origin khác truy cập phản hồi"
+            explanation: "Đúng vì CORS là cơ chế trình duyệt dùng các header phản hồi của server để quyết định mã nguồn chạy ở một origin khác có được phép đọc dữ liệu phản hồi hay không."
+        correctAnswerId: "D"
+      - index: 9
+        question: "HEAD khác GET chủ yếu ở điểm nào theo HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu đổi trạng thái trước khi đọc tài nguyên"
+            explanation: "Sai vì HEAD là phương thức an toàn và chỉ đọc như GET, không làm thay đổi trạng thái tài nguyên."
+          - id: "B"
+            answer: "Yêu cầu nhận một phiên bản mới của tài nguyên"
+            explanation: "Sai vì HEAD không yêu cầu tạo phiên bản mới; nó truy vấn siêu dữ liệu của tài nguyên hiện tại."
+          - id: "C"
+            answer: "Nhận headers tương ứng GET mà không có body"
+            explanation: "Đúng vì theo đặc tả HTTP, HEAD yêu cầu server trả về đúng các headers như một request GET tương ứng nhưng không kèm phần message body."
+          - id: "D"
+            answer: "Yêu cầu cấp thêm phiên làm việc cho client"
+            explanation: "Sai vì HEAD không liên quan đến việc cấp phát hay gia hạn phiên làm việc cho client."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Mã trạng thái HTTP và xử lý lỗi"
+    questions:
+      - index: 0
+        question: "HTTP 200 OK thường biểu thị kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu đã được xử lý thành công"
+            explanation: "Đúng vì mã 200 OK biểu thị yêu cầu đã được tiếp nhận, xử lý thành công và thường kèm biểu diễn kết quả trong body phản hồi."
+          - id: "B"
+            answer: "Server không gửi nội dung trong phản hồi"
+            explanation: "Sai vì phản hồi thành công nhưng không có nội dung body thường được biểu thị bằng mã 204 No Content."
+          - id: "C"
+            answer: "Tài nguyên đã được tạo tại URI mới"
+            explanation: "Sai vì việc tạo mới tài nguyên tại một URI mới thường được biểu thị cụ thể bằng mã 201 Created."
+          - id: "D"
+            answer: "Yêu cầu đã được nhận để xử lý về sau"
+            explanation: "Sai vì việc tiếp nhận yêu cầu để xử lý bất đồng bộ về sau dùng mã 202 Accepted, không phải 200 OK."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi POST tạo tài nguyên thành công, mã nào thường phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "202 Accepted"
+            explanation: "Sai vì 202 Accepted chỉ xác nhận server đã nhận yêu cầu để xử lý sau, chưa khẳng định tài nguyên đã được tạo xong."
+          - id: "B"
+            answer: "204 No Content"
+            explanation: "Sai vì 204 No Content dùng khi thành công nhưng không trả body, không thể hiện rõ ngữ nghĩa vừa tạo mới tài nguyên như 201."
+          - id: "C"
+            answer: "201 Created"
+            explanation: "Đúng vì 201 Created biểu thị trực tiếp rằng yêu cầu POST đã tạo thành công một hoặc nhiều tài nguyên mới (thường kèm header Location)."
+          - id: "D"
+            answer: "200 OK"
+            explanation: "Sai vì 200 OK mang nghĩa thành công chung chung, kém rõ ràng hơn 201 Created trong ngữ cảnh tạo mới tài nguyên."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nếu API chỉ tiếp nhận một tác vụ và sẽ xử lý sau, mã nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "204 No Content"
+            explanation: "Sai vì 204 No Content biểu thị tác vụ đã hoàn tất và không có nội dung trả về, không phản ánh trạng thái chờ xử lý."
+          - id: "B"
+            answer: "202 Accepted"
+            explanation: "Đúng vì 202 Accepted cho biết yêu cầu đã được tiếp nhận để xử lý bất đồng bộ, nhưng quá trình xử lý chưa hoàn tất tại thời điểm phản hồi."
+          - id: "C"
+            answer: "200 OK"
+            explanation: "Sai vì 200 OK thường ngụ ý quá trình xử lý yêu cầu đã hoàn tất đồng bộ và có kết quả ngay."
+          - id: "D"
+            answer: "201 Created"
+            explanation: "Sai vì 201 Created chỉ dùng khi tài nguyên mới đã được tạo xong ngay trong lần xử lý đó."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi xử lý thành công và không cần trả body, mã nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "204 No Content"
+            explanation: "Đúng vì 204 No Content báo hiệu yêu cầu đã thành công và server cố ý không gửi phần body trong thông điệp phản hồi."
+          - id: "B"
+            answer: "201 Created"
+            explanation: "Sai vì 201 Created dùng cho trường hợp tạo tài nguyên mới và thường đi kèm dữ liệu hoặc vị trí tài nguyên vừa tạo."
+          - id: "C"
+            answer: "202 Accepted"
+            explanation: "Sai vì 202 Accepted dùng cho tác vụ đã tiếp nhận nhưng chưa xử lý xong, thường trả kèm thông tin theo dõi tiến trình."
+          - id: "D"
+            answer: "200 OK"
+            explanation: "Sai vì 200 OK thông thường kỳ vọng có phần payload biểu diễn kết quả xử lý đi kèm."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi JSON gửi lên sai định dạng khiến server không phân tích được, mã nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "403 Forbidden"
+            explanation: "Sai vì 403 Forbidden biểu thị client bị từ chối quyền truy cập dù danh tính có thể đã được xác định, không phải lỗi cú pháp JSON."
+          - id: "B"
+            answer: "401 Unauthorized"
+            explanation: "Sai vì 401 Unauthorized dùng khi thiếu hoặc sai thông tin xác thực của client."
+          - id: "C"
+            answer: "404 Not Found"
+            explanation: "Sai vì 404 Not Found chỉ ra không tìm thấy tài nguyên ứng với URI được yêu cầu."
+          - id: "D"
+            answer: "400 Bad Request"
+            explanation: "Đúng vì 400 Bad Request phản ánh lỗi từ phía client do cú pháp payload không hợp lệ khiến server không thể parse được JSON."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi endpoint yêu cầu đăng nhập nhưng client chưa gửi thông tin xác thực, mã nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "403 Forbidden"
+            explanation: "Sai vì 403 Forbidden áp dụng khi client đã được xác thực nhưng không đủ quyền thực hiện thao tác, không phải trường hợp chưa gửi thông tin xác thực."
+          - id: "B"
+            answer: "401 Unauthorized"
+            explanation: "Đúng vì 401 Unauthorized cho biết yêu cầu chưa được thực hiện do thiếu thông tin xác thực hợp lệ cho tài nguyên đích."
+          - id: "C"
+            answer: "409 Conflict"
+            explanation: "Sai vì 409 Conflict phản ánh xung đột với trạng thái hiện tại của tài nguyên, không liên quan đến đăng nhập."
+          - id: "D"
+            answer: "400 Bad Request"
+            explanation: "Sai vì 400 Bad Request dùng cho dữ liệu yêu cầu sai định dạng hoặc tham số không hợp lệ, không dùng thay cho thiếu xác thực."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Client đã được xác thực nhưng không có quyền đọc tài nguyên, mã nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "409 Conflict"
+            explanation: "Sai vì 409 Conflict báo hiệu mâu thuẫn trạng thái tài nguyên (như xung đột phiên bản), không phải lỗi phân quyền."
+          - id: "B"
+            answer: "403 Forbidden"
+            explanation: "Đúng vì 403 Forbidden thể hiện server hiểu danh tính của client nhưng từ chối cấp quyền truy cập vào tài nguyên này."
+          - id: "C"
+            answer: "401 Unauthorized"
+            explanation: "Sai vì 401 Unauthorized dùng khi client chưa xác thực hoặc thông tin xác thực không hợp lệ, trong khi ở đây client đã xác thực rồi."
+          - id: "D"
+            answer: "404 Not Found"
+            explanation: "Sai vì 404 Not Found mang nghĩa không tồn tại tài nguyên (dù đôi khi được dùng để ẩn sự tồn tại, chuẩn phân quyền trực tiếp là 403)."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Client yêu cầu một URI không có tài nguyên tương ứng; phản hồi nào thường đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "409 Conflict"
+            explanation: "Sai vì 409 Conflict dùng khi tài nguyên tồn tại nhưng yêu cầu xung đột với trạng thái hiện tại của nó."
+          - id: "B"
+            answer: "422 Unprocessable Content"
+            explanation: "Sai vì 422 Unprocessable Content dùng khi cú pháp đúng nhưng ngữ nghĩa dữ liệu đầu vào không hợp lệ, không phải do thiếu tài nguyên tại URI."
+          - id: "C"
+            answer: "404 Not Found"
+            explanation: "Đúng vì 404 Not Found cho biết server không tìm thấy tài nguyên tương ứng với URI mà client đang yêu cầu."
+          - id: "D"
+            answer: "400 Bad Request"
+            explanation: "Sai vì 400 Bad Request chỉ lỗi cú pháp hoặc cấu trúc yêu cầu không hợp lệ, không dùng để báo không tìm thấy tài nguyên."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Hai client cùng cập nhật bản ghi dẫn đến xung đột trạng thái; mã nào có thể phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "409 Conflict"
+            explanation: "Đúng vì 409 Conflict được dùng khi yêu cầu không thể hoàn tất do xung đột với trạng thái hiện tại của tài nguyên, điển hình là cập nhật đồng thời."
+          - id: "B"
+            answer: "429 Too Many Requests"
+            explanation: "Sai vì 429 Too Many Requests là mã giới hạn tần suất gọi API, không liên quan đến xung đột dữ liệu bản ghi."
+          - id: "C"
+            answer: "401 Unauthorized"
+            explanation: "Sai vì 401 Unauthorized chỉ lỗi thiếu hoặc sai thông tin xác thực của client."
+          - id: "D"
+            answer: "404 Not Found"
+            explanation: "Sai vì 404 Not Found báo không tìm thấy tài nguyên, trong khi ở đây bản ghi vẫn tồn tại và đang bị cập nhật xung đột."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Client vượt giới hạn tần suất request đã công bố; mã nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "429 Too Many Requests"
+            explanation: "Đúng vì 429 Too Many Requests là mã chuẩn báo client đã gửi quá nhiều yêu cầu trong một khoảng thời gian cho phép (rate limiting)."
+          - id: "B"
+            answer: "408 Request Timeout"
+            explanation: "Sai vì 408 Request Timeout xảy ra khi server đóng kết nối do client gửi yêu cầu quá chậm, không phải do vượt ngưỡng tần suất."
+          - id: "C"
+            answer: "503 Service Unavailable"
+            explanation: "Sai vì 503 Service Unavailable phản ánh tình trạng server tạm thời không sẵn sàng phục vụ chung, không chỉ đích danh việc client vượt hạn mức."
+          - id: "D"
+            answer: "412 Precondition Failed"
+            explanation: "Sai vì 412 Precondition Failed báo một điều kiện tiên quyết trong header (như If-Match) không được đáp ứng."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Khi server tạm ngừng phục vụ do quá tải, mã nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "409 Conflict"
+            explanation: "Sai vì 409 Conflict là lỗi phía client do xung đột trạng thái dữ liệu, không phản ánh tình trạng quá tải của server."
+          - id: "B"
+            answer: "503 Service Unavailable"
+            explanation: "Đúng vì 503 Service Unavailable biểu thị server tạm thời không thể xử lý yêu cầu do quá tải hoặc đang bảo trì (thường kèm Retry-After)."
+          - id: "C"
+            answer: "400 Bad Request"
+            explanation: "Sai vì 400 Bad Request quy trách nhiệm về dữ liệu đầu vào sai từ client chứ không phải tình trạng sẵn sàng của server."
+          - id: "D"
+            answer: "404 Not Found"
+            explanation: "Sai vì 404 Not Found có nghĩa không tìm thấy tài nguyên, không phải server đang quá tải."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Dữ liệu trao đổi, tham số, phiên bản và hợp đồng OpenAPI"
+    questions:
+      - index: 0
+        question: "Content-Type trong HTTP request cho biết thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các ngôn ngữ mà client muốn dùng khi hiển thị"
+            explanation: "Sai vì ưu tiên ngôn ngữ hiển thị của client được truyền qua header Accept-Language, không phải Content-Type."
+          - id: "B"
+            answer: "Phiên bản hợp đồng API mà client đang hỗ trợ"
+            explanation: "Sai vì Content-Type chỉ định dạng media của body, không dùng để khai báo phiên bản hợp đồng API một cách tổng quát (trừ trường hợp custom media type cụ thể)."
+          - id: "C"
+            answer: "Những định dạng response mà client ưu tiên nhận"
+            explanation: "Sai vì định dạng phản hồi mà client mong muốn nhận được khai báo qua header Accept, không phải Content-Type."
+          - id: "D"
+            answer: "Kiểu media của phần nội dung request được gửi"
+            explanation: "Đúng vì Content-Type trong request thông báo kiểu media (như application/json) của phần nội dung body đang được gửi lên server."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Client muốn ưu tiên nhận phản hồi JSON thì header nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cache-Control: application/json"
+            explanation: "Sai vì Cache-Control dùng để điều khiển cơ chế lưu trữ bộ nhớ đệm, không dùng để thương lượng định dạng JSON."
+          - id: "B"
+            answer: "Content-Type: application/json"
+            explanation: "Sai vì Content-Type trong request mô tả kiểu dữ liệu mà client đang gửi lên trong body, không phải định dạng client muốn nhận về."
+          - id: "C"
+            answer: "Authorization: application/json"
+            explanation: "Sai vì Authorization dùng để truyền thông tin xác thực của client, không phải media type mong muốn."
+          - id: "D"
+            answer: "Accept: application/json"
+            explanation: "Đúng vì header Accept: application/json cho server biết client ưu tiên nhận biểu diễn phản hồi ở định dạng JSON (content negotiation)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong schema của request, yêu cầu một thuộc tính bắt buộc có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thuộc tính cần khác null dù schema cho phép null"
+            explanation: "Sai vì tính bắt buộc (required) quy định sự có mặt của khóa/trường trong đối tượng, tách biệt với việc giá trị của trường đó có được phép là null hay không."
+          - id: "B"
+            answer: "Thuộc tính trở thành tham số trên URL của request"
+            explanation: "Sai vì ràng buộc required trong schema payload không tự biến thuộc tính đó thành tham số trên URL."
+          - id: "C"
+            answer: "Thuộc tính phải hiện diện khi request theo schema đó"
+            explanation: "Đúng vì đánh dấu thuộc tính là bắt buộc (required) trong schema nghĩa là key của thuộc tính đó phải xuất hiện trong dữ liệu yêu cầu hợp lệ."
+          - id: "D"
+            answer: "Thuộc tính có thể xuất hiện hoặc vắng mặt tùy client"
+            explanation: "Sai vì trường có thể vắng mặt tùy ý là đặc điểm của thuộc tính tùy chọn (optional), trái ngược với required."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong API danh sách đơn hàng, nên phân biệt path và query parameter thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Path xác định tài nguyên, query có thể lọc kết quả"
+            explanation: "Đúng vì theo chuẩn thiết kế RESTful, path parameter định danh trực tiếp tài nguyên hoặc tập tài nguyên, còn query parameter dùng để lọc, sắp xếp hay phân trang kết quả."
+          - id: "B"
+            answer: "Path đặt hạn mức request, query chọn mã HTTP trả về"
+            explanation: "Sai vì hạn mức request do server kiểm soát và mã trạng thái HTTP do server quyết định theo kết quả xử lý, không do path/query quy định."
+          - id: "C"
+            answer: "Path mô tả định dạng body, query chọn kiểu xác thực"
+            explanation: "Sai vì định dạng body dùng Content-Type và xác thực dùng header như Authorization, không phải vai trò của path và query."
+          - id: "D"
+            answer: "Path chọn phương thức HTTP, query đặt header phản hồi"
+            explanation: "Sai vì phương thức HTTP (GET, POST...) nằm ở dòng đầu request và header phản hồi do server thiết lập, không phụ thuộc vai trò phân biệt path/query này."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Correlation ID hoặc trace ID giúp điều gì khi theo dõi tích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự sắp xếp log của các dịch vụ theo thời gian"
+            explanation: "Sai vì việc sắp xếp log theo thời gian dựa vào timestamp, còn correlation/trace ID dùng để liên kết các bản ghi log thuộc cùng một luồng xử lý."
+          - id: "B"
+            answer: "Theo dấu một yêu cầu khi đi qua nhiều dịch vụ"
+            explanation: "Đúng vì correlation ID hoặc trace ID gắn một mã định danh xuyên suốt yêu cầu khi nó đi qua nhiều dịch vụ, giúp truy vết và gom nhóm log đầu-cuối."
+          - id: "C"
+            answer: "Phát lại request thất bại từ điểm dừng gần nhất"
+            explanation: "Sai vì correlation ID chỉ phục vụ truy vết quan sát hệ thống, không có cơ chế tự động phát lại request từ điểm lỗi."
+          - id: "D"
+            answer: "Bảo đảm chỉ xử lý một lần các request trùng ID"
+            explanation: "Sai vì đảm bảo không xử lý trùng khi retry là vai trò của idempotency key, khác với mục đích theo dấu quan sát của trace ID."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với danh sách rất lớn và dữ liệu thay đổi liên tục, cursor pagination có ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngăn client nhận dữ liệu mới được tạo sau đó"
+            explanation: "Sai vì cursor pagination giúp duyệt ổn định qua tập dữ liệu biến động nhưng không ngăn hệ thống tạo thêm bản ghi mới."
+          - id: "B"
+            answer: "Tăng kích thước response để giảm lần gọi API"
+            explanation: "Sai vì cơ chế phân trang nhằm chia nhỏ kết quả theo từng lô vừa phải thay vì tăng kích thước mỗi phản hồi."
+          - id: "C"
+            answer: "Tiếp tục duyệt dựa trên vị trí do server cấp"
+            explanation: "Đúng vì cursor pagination dùng con trỏ vị trí ổn định do server cấp để lấy lô dữ liệu kế tiếp, tránh lệch trang hay trùng bản ghi khi dữ liệu thêm/xóa liên tục."
+          - id: "D"
+            answer: "Cho phép truy cập ngay trang bất kỳ theo số thứ tự"
+            explanation: "Sai vì nhảy thẳng đến số trang bất kỳ là đặc điểm của offset/page pagination; cursor chỉ hỗ trợ tiến/lùi tuần tự từ vị trí hiện tại."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Đối với GET /products?category=book&sort=price, tham số query chủ yếu phục vụ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định điều kiện lọc và thứ tự trả kết quả"
+            explanation: "Đúng vì cặp query parameter category=book và sort=price truyền tiêu chí lọc theo danh mục và quy tắc sắp xếp danh sách sản phẩm trả về."
+          - id: "B"
+            answer: "Xác định định dạng dữ liệu trong request body"
+            explanation: "Sai vì request GET truy vấn danh sách không dùng query parameter để mô tả định dạng request body."
+          - id: "C"
+            answer: "Xác định phương thức cập nhật tài nguyên"
+            explanation: "Sai vì phương thức cập nhật được xác định bởi HTTP method (PUT/PATCH), không phải qua query parameter trên GET."
+          - id: "D"
+            answer: "Xác định cách xác thực người dùng gọi API"
+            explanation: "Sai vì thông tin xác thực cần được gửi qua header chuyên dụng (như Authorization), không đặt ở query parameter dễ lộ trong URL và log."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi GET có If-None-Match khớp ETag hiện tại, server có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả 412 Precondition Failed để client ghi đè"
+            explanation: "Sai vì 412 Precondition Failed dùng khi điều kiện tiên quyết bị sai (thường với If-Match khi cập nhật), không dùng cho GET khớp If-None-Match."
+          - id: "B"
+            answer: "Trả 201 Created để client lưu thêm một bản mới"
+            explanation: "Sai vì 201 Created chỉ dùng khi tạo mới tài nguyên, không liên quan đến kiểm tra cache bằng ETag."
+          - id: "C"
+            answer: "Trả 409 Conflict để client xóa bản trong cache"
+            explanation: "Sai vì 409 Conflict biểu thị xung đột trạng thái khi ghi, không yêu cầu client xóa cache khi ETag vẫn khớp."
+          - id: "D"
+            answer: "Trả 304 Not Modified để client dùng bản đã lưu"
+            explanation: "Đúng vì khi If-None-Match khớp ETag hiện tại, dữ liệu chưa thay đổi nên server trả 304 Not Modified không kèm body để client tái sử dụng bản trong cache."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Khi cập nhật có If-Match với ETag đã cũ, phản hồi nào phù hợp để tránh ghi đè?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "200 OK"
+            explanation: "Sai vì trả 200 OK và ghi đè bất chấp ETag cũ sẽ gây ra lỗi lost update (ghi đè mất dữ liệu của người cập nhật trước)."
+          - id: "B"
+            answer: "412 Precondition Failed"
+            explanation: "Đúng vì If-Match là cơ chế khóa lạc quan; khi ETag client gửi không khớp phiên bản mới nhất trên server, server trả 412 Precondition Failed và từ chối ghi đè."
+          - id: "C"
+            answer: "304 Not Modified"
+            explanation: "Sai vì 304 Not Modified dùng cho phản hồi đọc có điều kiện (If-None-Match) và không thực hiện thay đổi dữ liệu trên server."
+          - id: "D"
+            answer: "201 Created"
+            explanation: "Sai vì 201 Created áp dụng cho thao tác tạo mới tài nguyên, không phải xử lý xung đột phiên bản khi cập nhật."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Thay đổi nào dễ phá vỡ client đã tích hợp với API phiên bản cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm tài liệu mô tả cho mã lỗi đã công bố"
+            explanation: "Sai vì bổ sung tài liệu giải thích cho mã lỗi đã công bố không làm thay đổi cấu trúc hay hành vi giao tiếp mà client đang dùng."
+          - id: "B"
+            answer: "Thêm endpoint mới mà client hiện tại chưa gọi"
+            explanation: "Sai vì thêm một endpoint mới không ảnh hưởng đến các đường dẫn và hợp đồng mà client hiện tại đang tích hợp."
+          - id: "C"
+            answer: "Thêm trường tùy chọn vào một JSON response"
+            explanation: "Sai vì thêm trường tùy chọn vào JSON response thường giữ được tương thích ngược với các client biết bỏ qua trường lạ."
+          - id: "D"
+            answer: "Xóa một trường response mà client đang sử dụng"
+            explanation: "Đúng vì xóa một trường trong response mà client cũ đang đọc sẽ gây lỗi giải mã hoặc hỏng logic nghiệp vụ phía client (breaking change)."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Thay đổi nào thường giữ tương thích với client đọc JSON và bỏ qua trường lạ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi kiểu dữ liệu của trường số thành đối tượng"
+            explanation: "Sai vì đổi kiểu dữ liệu từ số sang đối tượng làm hỏng trình giải mã (deserializer) của client cũ đang kỳ vọng kiểu số."
+          - id: "B"
+            answer: "Xóa một giá trị enum mà client đang xử lý"
+            explanation: "Sai vì loại bỏ một giá trị enum đang được xử lý khiến các nhánh logic hoặc kiểm tra hợp lệ ở client bị lỗi."
+          - id: "C"
+            answer: "Đổi tên trường định danh trong response hiện có"
+            explanation: "Sai vì đổi tên trường định danh hiện có khiến client cũ không tìm thấy khóa dữ liệu cần thiết trong response."
+          - id: "D"
+            answer: "Thêm trường không bắt buộc vào response JSON"
+            explanation: "Đúng vì với nguyên tắc đọc nới lỏng (tolerant reader) bỏ qua các trường chưa biết, việc bổ sung một trường tùy chọn mới vào response JSON không phá vỡ client cũ."
+        correctAnswerId: "D"
+      - index: 11
+        question: "OpenAPI thường hỗ trợ hoạt động nào khi thiết kế hợp đồng API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mô tả endpoint, tham số, schema và response"
+            explanation: "Đúng vì OpenAPI là chuẩn mô tả hợp đồng API (endpoint, phương thức, tham số, schema dữ liệu và các mẫu response) để các bên đồng bộ thiết kế và tích hợp."
+          - id: "B"
+            answer: "Phân phối trực tiếp request giữa các cụm backend"
+            explanation: "Sai vì việc cân bằng tải và phân phối request giữa các cụm backend là nhiệm vụ của load balancer hoặc API gateway lúc chạy."
+          - id: "C"
+            answer: "Tạo logic nghiệp vụ hoàn chỉnh cho các endpoint"
+            explanation: "Sai vì OpenAPI chỉ mô tả giao diện hợp đồng; nó có thể sinh code khung (stub) nhưng không tự tạo logic nghiệp vụ hoàn chỉnh."
+          - id: "D"
+            answer: "Quyết định vòng đời và thời hạn hỗ trợ của API"
+            explanation: "Sai vì vòng đời và chính sách ngừng hỗ trợ (deprecation) do đội ngũ quản trị sản phẩm quyết định, không phải do công cụ đặc tả OpenAPI tự định đoạt."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Bảo mật, độ tin cậy và mô hình tích hợp API"
+    questions:
+      - index: 0
+        question: "Tại sao cần kiểm tra dữ liệu đầu vào ngay tại ranh giới API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chặn dữ liệu thiếu trường, sai kiểu hoặc quá ngưỡng"
+            explanation: "Đúng vì kiểm tra đầu vào tại ranh giới API giúp từ chối sớm dữ liệu thiếu trường, sai kiểu hoặc vượt ngưỡng hợp lệ trước khi đi sâu vào xử lý và lưu trữ."
+          - id: "B"
+            answer: "Bảo đảm request đúng schema sẽ thành công nghiệp vụ"
+            explanation: "Sai vì hợp lệ về mặt schema chưa đảm bảo thỏa mãn mọi quy tắc nghiệp vụ phức tạp (như số dư khả dụng hay trạng thái đơn hàng)."
+          - id: "C"
+            answer: "Loại bỏ việc kiểm tra quyền truy cập ở tầng dịch vụ"
+            explanation: "Sai vì kiểm tra định dạng dữ liệu đầu vào không thay thế được bước xác thực và kiểm tra quyền truy cập ở tầng dịch vụ."
+          - id: "D"
+            answer: "Thay thế các ràng buộc toàn vẹn trong cơ sở dữ liệu"
+            explanation: "Sai vì các ràng buộc toàn vẹn ở cơ sở dữ liệu vẫn cần thiết để bảo vệ dữ liệu trước nhiều luồng ghi hoặc truy cập nội bộ khác nhau."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Dùng HTTPS khi trao đổi dữ liệu API nhằm bảo đảm điều gì chủ yếu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác thực danh tính người dùng chỉ nhờ kết nối TLS"
+            explanation: "Sai vì TLS thông thường chủ yếu xác minh danh tính máy chủ (trừ khi dùng mTLS), không tự động xác thực danh tính từng người dùng cuối."
+          - id: "B"
+            answer: "Mã hóa cả dữ liệu đã được lưu trong cơ sở dữ liệu"
+            explanation: "Sai vì HTTPS/TLS chỉ mã hóa dữ liệu trên đường truyền mạng (in transit), không mã hóa dữ liệu khi lưu trữ trong cơ sở dữ liệu (at rest)."
+          - id: "C"
+            answer: "Ngăn người dùng truy cập tài nguyên trái quyền"
+            explanation: "Sai vì ngăn truy cập trái quyền là nhiệm vụ của cơ chế xác thực và phân quyền ứng dụng, không phải của lớp truyền tải HTTPS."
+          - id: "D"
+            answer: "Mã hóa dữ liệu truyền và xác minh danh tính máy chủ"
+            explanation: "Đúng vì HTTPS sử dụng TLS để mã hóa dữ liệu trao đổi trên mạng chống nghe lén/sửa đổi và dùng chứng chỉ số để xác minh danh tính máy chủ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Phát biểu nào phân biệt xác thực và phân quyền trong API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác thực cấp quyền, phân quyền kiểm tra token phiên"
+            explanation: "Sai vì đã đảo ngược hai khái niệm: cấp/kiểm tra quyền thuộc về phân quyền, còn xác minh danh tính qua token thuộc về xác thực."
+          - id: "B"
+            answer: "Xác thực nhận diện chủ thể, phân quyền kiểm tra quyền"
+            explanation: "Đúng vì xác thực (authentication) trả lời câu hỏi chủ thể là ai, còn phân quyền (authorization) quyết định chủ thể đó được phép làm gì với tài nguyên."
+          - id: "C"
+            answer: "Xác thực kiểm tra scope, phân quyền xác minh phiên"
+            explanation: "Sai vì kiểm tra scope quyền thuộc về phân quyền, trong khi xác minh phiên hoặc danh tính chủ thể thuộc về xác thực."
+          - id: "D"
+            answer: "Xác thực xét vai trò, phân quyền đối chiếu mật khẩu"
+            explanation: "Sai vì xét vai trò (role) là bước phân quyền, còn đối chiếu mật khẩu để nhận diện chủ thể là bước xác thực."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi dịch vụ backend tích hợp API đối tác cần lưu API key, cách nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu khóa trong bảng cấu hình dùng chung không phân quyền"
+            explanation: "Sai vì lưu khóa ở bảng cấu hình dùng chung không phân quyền làm lộ bí mật cho bất kỳ ai có quyền đọc bảng đó."
+          - id: "B"
+            answer: "Đặt khóa trong file cấu hình đóng gói với ứng dụng"
+            explanation: "Sai vì đóng gói khóa trực tiếp vào file cấu hình đi kèm mã nguồn hoặc gói ứng dụng dễ gây rò rỉ qua kho mã nguồn và khó xoay vòng khóa."
+          - id: "C"
+            answer: "Đặt khóa trong kho bí mật và giới hạn quyền đọc"
+            explanation: "Đúng vì đặt API key trong kho bí mật chuyên dụng (secret manager) với phân quyền đọc tối thiểu giúp bảo vệ khóa khỏi lộ lọt và dễ quản lý vòng đời."
+          - id: "D"
+            answer: "Dùng chung một khóa cho môi trường test và production"
+            explanation: "Sai vì dùng chung khóa giữa test và production làm tăng rủi ro rò rỉ dữ liệu thật hoặc ảnh hưởng môi trường production khi thử nghiệm."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi thiết kế retry cho API tích hợp, chính sách nào hợp lý nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi đồng thời nhiều bản sao request ngay khi gặp lỗi"
+            explanation: "Sai vì gửi đồng loạt nhiều bản sao ngay lập tức tạo hiệu ứng khuếch đại tải (retry storm), làm server đối tác càng quá tải thêm."
+          - id: "B"
+            answer: "Đợi phản hồi từ server kể cả khi vượt SLA yêu cầu"
+            explanation: "Sai vì chờ vô hạn vượt quá SLA sẽ làm nghẽn tài nguyên và gây lỗi dây chuyền lên các dịch vụ gọi trước đó."
+          - id: "C"
+            answer: "Retry lỗi tạm thời với backoff và giới hạn số lần"
+            explanation: "Đúng vì chỉ nên retry với các lỗi tạm thời (như mất mạng, 503, 429), kết hợp khoảng chờ tăng dần (backoff) và giới hạn số lần thử lại để tránh quá tải."
+          - id: "D"
+            answer: "Retry lỗi 401 định kỳ mà không đổi thông tin xác thực"
+            explanation: "Sai vì lỗi 401 do thiếu hoặc sai thông tin xác thực không tự hết khi retry mà không cập nhật lại token hoặc thông tin đăng nhập."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Idempotency key hữu ích khi client phải thử lại request tạo giao dịch vì lý do gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp server tự khôi phục lỗi 5xx trong mỗi request"
+            explanation: "Sai vì idempotency key không sửa lỗi nội bộ 5xx của server; nó dùng để xử lý an toàn khi client gửi lại cùng một yêu cầu ghi."
+          - id: "B"
+            answer: "Giúp server nhận ra yêu cầu ghi trùng để tránh lặp"
+            explanation: "Đúng vì khi client thử lại do timeout hoặc rớt mạng, idempotency key giúp server nhận biết yêu cầu trùng lặp và trả về kết quả cũ thay vì tạo thêm giao dịch mới."
+          - id: "C"
+            answer: "Giúp server xác thực client thay cho access token"
+            explanation: "Sai vì idempotency key chỉ định danh tính duy nhất của thao tác ghi, không có chức năng chứng minh danh tính như access token."
+          - id: "D"
+            answer: "Giúp server bỏ qua kiểm tra tính hợp lệ của giao dịch"
+            explanation: "Sai vì server vẫn phải kiểm tra đầy đủ tính hợp lệ của giao dịch ở lần xử lý đầu tiên trước khi lưu kết quả gắn với idempotency key."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Bên A đã công bố endpoint HTTPS để nhận thay đổi từ B mà không chủ động thăm dò; cách tích hợp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "A mở kết nối SSE đến API do B cung cấp"
+            explanation: "Sai vì SSE là kết nối một chiều do client (A) chủ động mở tới server (B) để lắng nghe luồng sự kiện, không phải B đẩy tới endpoint HTTPS của A."
+          - id: "B"
+            answer: "B ghi sự kiện vào cache để A chủ động truy vấn"
+            explanation: "Sai vì việc A truy vấn vào cache hoặc API của B vẫn là mô hình chủ động thăm dò (polling), trái với yêu cầu không chủ động thăm dò."
+          - id: "C"
+            answer: "B gửi webhook đến endpoint mà A đã đăng ký"
+            explanation: "Đúng vì webhook là mô hình đảo ngược: A cung cấp sẵn một endpoint HTTPS và B chủ động gửi HTTP POST thông báo mỗi khi có sự kiện thay đổi."
+          - id: "D"
+            answer: "A cấu hình định kỳ gọi API của B để đồng bộ"
+            explanation: "Sai vì gọi định kỳ theo lịch để đồng bộ chính là mô hình polling chủ động thăm dò từ phía A."
+        correctAnswerId: "C"

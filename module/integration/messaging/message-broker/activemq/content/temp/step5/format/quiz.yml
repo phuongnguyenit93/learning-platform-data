@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng JMS, ActiveMQ Classic và Artemis"
+    questions:
+      - index: 0
+        question: 'Với JMS Queue có nhiều consumer, broker thường phân phối một message như thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giao một message cho một consumer đang chờ trên queue.'
+            explanation: 'Đúng. JMS Queue tuân theo mô hình point-to-point (competing consumers): mỗi message chỉ được giao và tiêu thụ thành công bởi một consumer duy nhất trên queue đó.'
+          - id: B
+            answer: 'Luôn giao message cho consumer đã đăng ký đầu tiên.'
+            explanation: 'Sai. Broker phân phối tải giữa các consumer khả dụng (ví dụ round-robin hoặc theo khả năng prefetch), không cố định dồn mọi message cho consumer đăng ký đầu tiên (trừ khi bật exclusive consumer).'
+          - id: C
+            answer: 'Chọn consumer dựa theo mức ưu tiên của message.'
+            explanation: 'Sai. `JMSPriority` ảnh hưởng tới thứ tự các message được giao trong queue, chứ không gán mức ưu tiên cho từng consumer.'
+          - id: D
+            answer: 'Gửi cùng một message tới mọi consumer của queue.'
+            explanation: 'Sai. Phát bản sao của cùng một message tới mọi subscriber là hành vi pub/sub của JMS Topic, không phải của Queue.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Với JMS Topic có hai subscription độc lập, message được phân phối ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ subscription kết nối sớm nhất nhận message.'
+            explanation: 'Sai. Trong mô hình publish-subscribe của Topic, các subscription độc lập không cạnh tranh nhau mà đều có quyền nhận bản sao của message.'
+          - id: B
+            answer: 'Message chờ đến khi mọi subscription sẵn sàng.'
+            explanation: 'Sai. Với non-durable subscription thông thường, nếu một subscriber không kết nối lúc message được phát thì nó sẽ bỏ lỡ message đó chứ broker không chặn chờ.'
+          - id: C
+            answer: 'Mỗi subscription phù hợp đều có thể nhận một bản sao.'
+            explanation: 'Đúng. JMS Topic phát broadcast một bản sao của mỗi message tới tất cả các subscription đang khớp (có thể kèm selector) tại thời điểm phát hoặc durable subscription đã đăng ký.'
+          - id: D
+            answer: 'Topic chọn một consumer duy nhất của mọi nhóm.'
+            explanation: 'Sai. Chỉ giao cho một consumer duy nhất là đặc tính của Queue (hoặc một shared subscription nội bộ), không phải giữa hai subscription độc lập trên Topic.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Trong JMS, đối tượng `Destination` đại diện cho thành phần nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chính sách retry và số lần redelivery của broker.'
+            explanation: 'Sai. Chính sách retry/redelivery được cấu hình trên `RedeliveryPolicy` (Classic) hoặc `address-settings` (Artemis), không phải `javax.jms.Destination`.'
+          - id: B
+            answer: 'Đích gửi hoặc nhận message như queue hay topic.'
+            explanation: 'Đúng. `Destination` (với hai kiểu con phổ biến là `Queue` và `Topic`) đóng vai trò địa chỉ logic nơi producer gửi message tới và consumer đọc message về.'
+          - id: C
+            answer: 'Đối tượng điều khiển transaction của producer.'
+            explanation: 'Sai. Quản lý giao dịch JMS (`commit()`, `rollback()`) thuộc về `Session`, không phải `Destination`.'
+          - id: D
+            answer: 'Kết nối TCP được dùng chung bởi nhiều session.'
+            explanation: 'Sai. Kết nối vật lý/logic tới broker được biểu diễn bởi đối tượng `Connection` (hoặc `JMSContext`).'
+        correctAnswerId: B
+      - index: 3
+        question: 'Nhận định nào đúng về ActiveMQ Classic và ActiveMQ Artemis?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Classic và Artemis dùng chung mọi định dạng cấu hình.'
+            explanation: 'Sai. Classic dùng cấu hình kiểu `activemq.xml` (Spring XML), còn Artemis dùng `broker.xml` với hệ thống `addresses`/`acceptors` và journal riêng.'
+          - id: B
+            answer: 'Artemis chỉ hỗ trợ AMQP còn Classic chỉ hỗ trợ JMS.'
+            explanation: 'Sai. Cả Classic và Artemis đều hỗ trợ đa giao thức (như OpenWire, AMQP, STOMP, MQTT) và cùng tuân thủ đặc tả JMS (Artemis còn hỗ trợ JMS 2.0/Jakarta Messaging đầy đủ hơn).'
+          - id: C
+            answer: 'Artemis là một plugin cần cài vào ActiveMQ Classic.'
+            explanation: 'Sai. Artemis phát triển từ codebase HornetQ với kiến trúc non-blocking Netty và journal độc lập, không phải plugin chạy bên trong Classic.'
+          - id: D
+            answer: 'Đây là hai broker độc lập với kiến trúc triển khai khác nhau.'
+            explanation: 'Đúng. ActiveMQ Classic và ActiveMQ Artemis là hai dòng broker riêng biệt dưới dự án Apache ActiveMQ, khác nhau về kiến trúc lõi, cơ chế lưu trữ (như KahaDB so với journal AIO/NIO) và mô hình address/queue.'
+        correctAnswerId: D
+      - index: 4
+        question: '`ConnectionFactory` trong ứng dụng JMS có vai trò chính nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Điều phối acknowledgement của mọi JMS session được tạo.'
+            explanation: 'Sai. Acknowledgement được thực hiện ở phạm vi từng `Session` và `Message`, không do `ConnectionFactory` điều phối.'
+          - id: B
+            answer: 'Tự chuyển message lỗi vào dead-letter queue.'
+            explanation: 'Sai. Cơ chế chuyển message sang DLQ do broker hoặc tầng xử lý redelivery đảm nhận sau khi vượt ngưỡng thử lại.'
+          - id: C
+            answer: 'Tạo kết nối JMS tới broker theo cấu hình ứng dụng client.'
+            explanation: 'Đúng. `ConnectionFactory` đóng gói URL broker, thông tin xác thực và tham số kết nối để khởi tạo `Connection` (hoặc `JMSContext` trong JMS 2.0+).'
+          - id: D
+            answer: 'Chọn message để giao dựa trên bộ lọc selector.'
+            explanation: 'Sai. Selector được truyền khi tạo `MessageConsumer` trên `Session`, không phải trách nhiệm của `ConnectionFactory`.'
+        correctAnswerId: C
+      - index: 5
+        question: 'Trong JMS, `Session` chịu trách nhiệm chính cho thao tác nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Duy trì kênh truyền giữa broker và các JMS connection.'
+            explanation: 'Sai. Kênh truyền vật lý và vòng đời kết nối mức cao thuộc về `Connection`, còn `Session` là ngữ cảnh đơn luồng nằm trên `Connection`.'
+          - id: B
+            answer: 'Cung cấp địa chỉ broker và thông tin xác thực kết nối.'
+            explanation: 'Sai. Địa chỉ broker và credential được cấu hình tại `ConnectionFactory` khi mở `Connection`.'
+          - id: C
+            answer: 'Tạo producer/consumer và quản lý ack hay transaction.'
+            explanation: 'Đúng. `Session` là factory tạo `MessageProducer`, `MessageConsumer`, các loại `Message`, đồng thời xác định chế độ acknowledgment hoặc ranh giới `commit`/`rollback` giao dịch.'
+          - id: D
+            answer: 'Thực hiện replication queue giữa các node broker.'
+            explanation: 'Sai. Đồng bộ/nhân bản dữ liệu giữa các node là cơ chế nội bộ ở phía cụm broker (HA replication), không nằm ở JMS `Session` phía client.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Khi không có message trong thời gian chờ, `MessageConsumer.receive(timeout)` thường trả về gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả về giá trị `false` để xác nhận timeout.'
+            explanation: 'Sai. Kiểu trả về của `MessageConsumer.receive(long timeout)` là `javax.jms.Message` chứ không phải kiểu `boolean`.'
+          - id: B
+            answer: 'Trả lại một message rỗng có body bằng `null`.'
+            explanation: 'Sai. JMS không tạo một đối tượng `Message` giả khi hết thời gian chờ.'
+          - id: C
+            answer: 'Trả lại thông báo broker với delivery mode mặc định.'
+            explanation: 'Sai. Phương thức `receive(timeout)` chỉ trả về message thực sự từ destination hoặc `null` khi hết hạn.'
+          - id: D
+            answer: 'Trả về `null` nếu hết thời gian mà chưa nhận.'
+            explanation: 'Đúng. Theo hợp đồng API của `MessageConsumer.receive(long timeout)`, hàm chặn tối đa `timeout` mili giây và trả về `null` nếu hết thời gian hoặc consumer bị đóng mà chưa có message.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Trong Java JMS, thao tác nào gửi một message qua producer?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi `MessageConsumer.receive()` tại consumer.'
+            explanation: 'Sai. `MessageConsumer.receive()` là thao tác đồng bộ kéo/nhận message ở phía tiêu thụ, không phải gửi.'
+          - id: B
+            answer: 'Gọi `MessageProducer.send(...)` tại producer.'
+            explanation: 'Đúng. Đối tượng `MessageProducer` được tạo từ `Session` cung cấp phương thức `send(Message)` (cùng các overload kèm destination, deliveryMode, priority, timeToLive) để đẩy message tới broker.'
+          - id: C
+            answer: 'Gọi `Session.rollback()` ở session gửi message.'
+            explanation: 'Sai. `Session.rollback()` dùng để hủy các thao tác gửi và nhận chưa commit trong một transacted session.'
+          - id: D
+            answer: 'Gọi `Message.acknowledge()` sau khi tạo body.'
+            explanation: 'Sai. `Message.acknowledge()` được gọi ở phía consumer trong chế độ `CLIENT_ACKNOWLEDGE`, không dùng để phát message từ producer.'
+        correctAnswerId: B
+      - index: 8
+        question: 'Loại message JMS nào được thiết kế để mang nội dung chuỗi?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ObjectMessage` với payload bytes chưa giải mã.'
+            explanation: 'Sai. `ObjectMessage` dùng để tuần tự hóa đối tượng Java (`Serializable`), có chi phí và rủi ro bảo mật deserialization chứ không tối ưu cho chuỗi thuần.'
+          - id: B
+            answer: '`TextMessage` với body dạng văn bản chuỗi.'
+            explanation: 'Đúng. `TextMessage` (tạo bằng `session.createTextMessage(...)`) lưu trữ trực tiếp một `java.lang.String`, phù hợp cho JSON, XML hoặc thông điệp văn bản.'
+          - id: C
+            answer: '`BytesMessage` với nội dung là chuỗi Java.'
+            explanation: 'Sai. `BytesMessage` biểu diễn luồng byte thô không định kiểu; muốn đọc chuỗi phải tự giải mã encoding thủ công.'
+          - id: D
+            answer: '`MapMessage` với một trường chuỗi bắt buộc.'
+            explanation: 'Sai. `MapMessage` lưu tập hợp cặp khóa-giá trị kiểu nguyên thủy, không yêu cầu trường chuỗi cố định nào và khác với payload một chuỗi thuần của `TextMessage`.'
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Acknowledgment, Transaction, Redelivery và Persistence"
+    questions:
+      - index: 0
+        question: 'Với listener JMS không transacted và chế độ `AUTO_ACKNOWLEDGE`, ack diễn ra khi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Sau khi listener xử lý và trả về thành công.'
+            explanation: 'Đúng. Khi dùng `MessageListener` trên session `AUTO_ACKNOWLEDGE`, JMS provider tự động gửi ack sau khi phương thức `onMessage(Message)` hoàn tất bình thường mà không ném ngoại lệ.'
+          - id: B
+            answer: 'Chỉ khi ứng dụng gọi `session.commit()`.'
+            explanation: 'Sai. `session.commit()` chỉ áp dụng cho transacted session (`transacted = true`), không dùng với `AUTO_ACKNOWLEDGE`.'
+          - id: C
+            answer: 'Ngay trước khi broker gửi message đến listener.'
+            explanation: 'Sai. Nếu ack trước khi giao cho listener thì mọi lỗi xử lý bên trong `onMessage()` đều gây mất message.'
+          - id: D
+            answer: 'Chỉ sau khi ứng dụng gọi `message.acknowledge()`.'
+            explanation: 'Sai. Việc gọi tường minh `message.acknowledge()` là cơ chế của `CLIENT_ACKNOWLEDGE`, không cần thiết ở chế độ `AUTO_ACKNOWLEDGE`.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Trong chế độ JMS `CLIENT_ACKNOWLEDGE`, gọi `message.acknowledge()` có tác dụng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ack cả message chưa giao tới consumer trên queue.'
+            explanation: 'Sai. `acknowledge()` chỉ xác nhận những message đã được giao và nhận bởi client trong session, không thể ack message chưa từng gửi tới consumer.'
+          - id: B
+            answer: 'Chỉ ack một message có đúng message ID truyền vào.'
+            explanation: 'Sai. Trong đặc tả JMS chuẩn, `CLIENT_ACKNOWLEDGE` xác nhận hàng loạt mọi message đã nhận trước đó trong cùng `Session` (ActiveMQ còn có chế độ mở rộng riêng `INDIVIDUAL_ACKNOWLEDGE` mới ack đơn lẻ).'
+          - id: C
+            answer: 'Gửi mọi message chưa commit trong session hiện tại.'
+            explanation: 'Sai. Khái niệm giữ send chưa commit là của transacted session kết hợp `session.commit()`, không phải `message.acknowledge()`.'
+          - id: D
+            answer: 'Ack mọi message đã tiêu thụ thuộc cùng một JMS session.'
+            explanation: 'Đúng. Theo đặc tả JMS, gọi `acknowledge()` trên bất kỳ message nào đã nhận trong session `CLIENT_ACKNOWLEDGE` sẽ xác nhận toàn bộ các message đã tiêu thụ tính tới thời điểm đó trên cùng `Session`.'
+        correctAnswerId: D
+      - index: 2
+        question: 'Đặc điểm nào gắn với JMS `DUPS_OK_ACKNOWLEDGE`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Buộc ứng dụng ack từng message ngay khi nhận được.'
+            explanation: 'Sai. Ngược lại, `DUPS_OK_ACKNOWLEDGE` cho phép JMS client trì hoãn hoặc gộp ack để giảm lưu lượng mạng và chi phí xử lý.'
+          - id: B
+            answer: 'Cam kết không thể có message trùng khi kết nối mất.'
+            explanation: 'Sai. Chế độ này chấp nhận rõ ràng khả năng giao trùng (`DUPS_OK`) khi xảy ra lỗi hoặc ngắt kết nối trước khi ack lười được gửi.'
+          - id: C
+            answer: 'Ack có thể bị trì hoãn, dẫn tới giao trùng.'
+            explanation: 'Đúng. `DUPS_OK_ACKNOWLEDGE` cho phép session ack một cách lười biếng (lazy/batched), đánh đổi bằng việc broker có thể giao lại cùng một message nếu client sự cố trước lúc ack hoàn tất.'
+          - id: D
+            answer: 'Tự rollback mọi message nếu consumer xử lý lỗi.'
+            explanation: 'Sai. Cơ chế `rollback()` chỉ tồn tại trong transacted session, không phải thuộc tính của `DUPS_OK_ACKNOWLEDGE`.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Khi dùng JMS transacted session, gọi `commit()` sẽ thực hiện điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Commit các send và các ack đã nhận trong transaction JMS session.'
+            explanation: 'Đúng. Một local transaction của JMS gắn với một `Session`, nên `session.commit()` xác nhận đồng bộ cả các message đã gửi lẫn việc tiêu thụ các message đã nhận trong phiên giao dịch đó.'
+          - id: B
+            answer: 'Chỉ commit các message gửi, không bao gồm acknowledgement.'
+            explanation: 'Sai. Trong JMS transacted session, các message đã nhận ở transaction hiện tại chỉ thực sự được ack và xóa khỏi queue khi `session.commit()` thành công.'
+          - id: C
+            answer: 'Commit mọi transaction thuộc cùng JMS connection.'
+            explanation: 'Sai. Mỗi `Session` có ranh giới giao dịch riêng biệt; gọi `commit()` trên một `Session` không ảnh hưởng tới các `Session` khác trong cùng `Connection`.'
+          - id: D
+            answer: 'Đồng thời commit giao dịch ở mọi database bên ngoài.'
+            explanation: 'Sai. `session.commit()` chỉ quản lý local transaction với broker JMS; muốn phối hợp với database cần giao dịch phân tán XA hoặc mẫu Outbox/Idempotency.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Nếu một JMS transacted session thực hiện `rollback()`, hành vi nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Hủy send chưa commit, giao lại message đã nhận.'
+            explanation: 'Đúng. Khi `session.rollback()` được gọi, mọi message vừa gửi trong transaction hiện tại bị hủy bỏ và các message đã nhận nhưng chưa commit sẽ được đưa về trạng thái sẵn sàng giao lại (redelivery).'
+          - id: B
+            answer: 'Các message gửi chưa commit vẫn được phát đi.'
+            explanation: 'Sai. Broker không phát hành ra destination các message nằm trong một transaction bị rollback.'
+          - id: C
+            answer: 'Các message đã nhận bị ack và xóa vĩnh viễn.'
+            explanation: 'Sai. Rollback hoàn tác việc tiêu thụ để message được giao lại (hoặc chuyển DLQ nếu hết số lần thử), không xóa bỏ như ack thành công.'
+          - id: D
+            answer: 'Giữ các send chưa commit cho transaction tiếp theo.'
+            explanation: 'Sai. Rollback xóa bỏ toàn bộ các thao tác thuộc transaction hiện tại trước khi bắt đầu một transaction mới.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Cờ `JMSRedelivered` của một message cho biết điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Message sẽ luôn được phân phối đúng thứ tự tuyệt đối.'
+            explanation: 'Sai. Khi một message được giao lại sau lỗi, thứ tự xử lý giữa nó với các message khác trong queue có thể thay đổi trừ khi có thiết kế sắp thứ tự riêng.'
+          - id: B
+            answer: 'Message đã được consumer xử lý và commit database.'
+            explanation: 'Sai. Broker đặt cờ `JMSRedelivered` khi nghi ngờ lần giao trước chưa được xác nhận thành công, không thể hiện trạng thái commit của database ứng dụng.'
+          - id: C
+            answer: 'Message được đánh dấu là đã từng được giao trước đó.'
+            explanation: 'Đúng. Giá trị `getJMSRedelivered() == true` báo cho consumer biết broker có thể đã gửi message này ở một lần thử trước nhưng chưa nhận được ack/commit.'
+          - id: D
+            answer: 'Message đang được gửi tới một durable subscription.'
+            explanation: 'Sai. Durable subscription chỉ liên quan tới việc giữ message khi subscriber offline trên Topic, không phải ý nghĩa của cờ `JMSRedelivered`.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Consumer có thể nhận lại message khi mất kết nối trước ack. Cách xử lý phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ dựa cờ `JMSRedelivered` để bỏ message giao lại.'
+            explanation: 'Sai. Nếu bỏ qua mọi message có `JMSRedelivered = true`, bạn có thể bỏ sót luôn những message lần đầu consumer chưa xử lý xong trước khi sập.'
+          - id: B
+            answer: 'Lưu idempotency key để tránh áp dụng tác động lặp.'
+            explanation: 'Đúng. Kiểm tra khóa duy nhất (như `JMSMessageID` hoặc business key) trong kho lưu trữ bền vững (ví dụ cùng transaction DB) giúp xác định message đã thực sự xử lý xong chưa và tránh thực thi lặp.'
+          - id: C
+            answer: 'Giữ toàn bộ state xử lý trùng trong RAM một instance.'
+            explanation: 'Sai. Lưu trạng thái chống trùng trong RAM sẽ mất sạch khi pod/instance khởi động lại hoặc khi message được giao sang consumer khác.'
+          - id: D
+            answer: 'Chuyển mọi consumer sang auto-ack để loại message trùng.'
+            explanation: 'Sai. `AUTO_ACKNOWLEDGE` không ngăn được việc nhận trùng nếu consumer crash hoặc mất mạng ngay sau khi xử lý xong nhưng trước khi gói tin ack tới broker.'
+        correctAnswerId: B
+      - index: 7
+        question: 'Thiết lập `DeliveryMode.PERSISTENT` trong JMS nhằm yêu cầu điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Yêu cầu broker lưu bền message khi được hỗ trợ.'
+            explanation: 'Đúng. `DeliveryMode.PERSISTENT` chỉ thị cho broker ghi message xuống bộ nhớ bền vững (như KahaDB hoặc Artemis journal) trước khi xác nhận nhận, giúp message sống sót qua sự cố restart broker.'
+          - id: B
+            answer: 'Tự đồng bộ transaction JMS với database bên ngoài.'
+            explanation: 'Sai. `DeliveryMode` chỉ kiểm soát tính bền vững lưu trữ của message bên trong broker, không tạo giao dịch phân tán với database ứng dụng.'
+          - id: C
+            answer: 'Không giới hạn thời gian sống của mọi message.'
+            explanation: 'Sai. Thời gian sống của message do tham số `timeToLive` (TTL) quyết định; một persistent message vẫn hết hạn bình thường nếu đặt TTL hữu hạn.'
+          - id: D
+            answer: 'Buộc broker chờ consumer ack trước khi xác nhận send.'
+            explanation: 'Sai. Producer send và consumer ack là hai thao tác bất đồng bộ tách biệt; broker xác nhận `send` ngay sau khi nhận và lưu bền message.'
+        correctAnswerId: A
+      - index: 8
+        question: 'Durable subscription trên JMS Topic hỗ trợ khả năng nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Biến một topic thành queue với duy nhất một consumer.'
+            explanation: 'Sai. Một Topic vẫn có thể có nhiều durable subscription độc lập, mỗi durable subscription nhận bản sao riêng của các message.'
+          - id: B
+            answer: 'Tự ack message trước khi consumer xử lý nội dung.'
+            explanation: 'Sai. Cơ chế acknowledgment phụ thuộc vào chế độ của `Session`, không phải chức năng của durable subscription.'
+          - id: C
+            answer: 'Gửi mọi message cũ cho subscriber mới không đăng ký.'
+            explanation: 'Sai. Broker chỉ lưu giữ các message phát sinh sau thời điểm durable subscription được đăng ký lần đầu với `clientID` và tên subscription.'
+          - id: D
+            answer: 'Giữ message phù hợp khi subscriber tạm mất kết nối.'
+            explanation: 'Đúng. Khi subscriber gắn với durable subscription bị ngắt kết nối, broker tiếp tục lưu các message khớp điều kiện để phát lại ngay khi subscriber kết nối lại với cùng định danh.'
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Selector, TTL, DLQ và Routing Classic/Artemis"
+    questions:
+      - index: 0
+        question: 'JMS message selector thường lọc dựa trên dữ liệu nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Header và property của message theo biểu thức lọc.'
+            explanation: 'Đúng. JMS selector sử dụng cú pháp biểu thức giống SQL-92 nhưng chỉ đánh giá trên các trường JMS header (như `JMSType`, `JMSPriority`) và application properties, giúp broker lọc trước khi đẩy về consumer.'
+          - id: B
+            answer: 'Nội dung bytes tùy ý nằm sâu trong message body.'
+            explanation: 'Sai. Đặc tả JMS không cho phép message selector đọc hay truy vấn trực tiếp nội dung bên trong body của message.'
+          - id: C
+            answer: 'Trạng thái listener và thời gian chờ nhận message.'
+            explanation: 'Sai. Selector đánh giá metadata của từng message chứ không kiểm tra trạng thái runtime của consumer listener.'
+          - id: D
+            answer: 'Tên connection và địa chỉ mạng của client tiêu thụ.'
+            explanation: 'Sai. Thông tin kết nối hay IP của client không phải đối tượng truy vấn chuẩn của JMS selector.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Đặt thời gian sống (TTL) khi gửi JMS message giúp kiểm soát điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Xác định thời điểm message hết hạn nếu chưa được xử lý.'
+            explanation: 'Đúng. Tham số `timeToLive` tính thời điểm `JMSExpiration` của message; nếu quá hạn mà chưa được tiêu thụ, broker sẽ loại bỏ hoặc chuyển message sang expiry queue.'
+          - id: B
+            answer: 'Thời gian broker giữ kết nối TCP chưa hoạt động.'
+            explanation: 'Sai. Idle timeout của kết nối TCP được cấu hình ở transport connector/wire format, không phải TTL của từng message.'
+          - id: C
+            answer: 'Số consumer tối đa được kết nối tới destination.'
+            explanation: 'Sai. TTL là vòng đời tối đa của dữ liệu message trên broker, không giới hạn số lượng consumer.'
+          - id: D
+            answer: 'Số lượt retry tối đa của message khi consumer lỗi.'
+            explanation: 'Sai. Số lượt thử giao lại tối đa do cấu hình redelivery (`maximumRedeliveries` hoặc `max-delivery-attempts`) kiểm soát.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Với JMS message priority, cách hiểu nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Xác nhận message đã được consumer xử lý xong.'
+            explanation: 'Sai. Xác nhận xử lý xong là vai trò của acknowledgment/commit, không phải trường độ ưu tiên.'
+          - id: B
+            answer: 'Có thể tác động thứ tự giao message.'
+            explanation: 'Đúng. JMS định nghĩa mức ưu tiên từ 0 đến 9 (mặc định 4); khi broker hỗ trợ priority queue (như bật `prioritizedMessages` ở Classic hoặc mặc định 10 mức ở Artemis), message ưu tiên cao hơn được ưu tiên giao trước.'
+          - id: C
+            answer: 'Xác định số lượt retry của từng message.'
+            explanation: 'Sai. Độ ưu tiên không quy định số lần thử giao lại khi consumer xử lý thất bại.'
+          - id: D
+            answer: 'Bảo đảm thứ tự giao trên mọi broker trong cụm.'
+            explanation: 'Sai. JMS không cam kết thứ tự ưu tiên tuyệt đối trên toàn bộ cụm phân tán hay khi message đã được prefetch về nhiều consumer khác nhau.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Đích DLQ của broker thường dùng cho nhóm message nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Message chưa có consumer kết nối trên queue bền vững.'
+            explanation: 'Sai. Message nằm trên queue khi chưa có consumer vẫn ở lại queue chính để chờ consumer kết nối tới đọc, không bị đẩy vào DLQ.'
+          - id: B
+            answer: 'Message lỗi quá giới hạn redelivery đã đặt.'
+            explanation: 'Đúng. Khi consumer liên tục rollback/không ack khiến số lần giao lại vượt quá ngưỡng `maximumRedeliveries` (Classic) hoặc `max-delivery-attempts` (Artemis), broker chuyển poison message sang Dead Letter Queue để tránh tắc nghẽn queue chính.'
+          - id: C
+            answer: 'Message thiếu bản sao đồng bộ để được ghi bền vững.'
+            explanation: 'Sai. Trạng thái đồng bộ lưu trữ HA là vấn đề ở tầng journal/replication, không phải lý do định tuyến vào DLQ.'
+          - id: D
+            answer: 'Message đang được giao lại nhưng chưa hết số lần thử.'
+            explanation: 'Sai. Trong lúc chưa vượt quá số lần thử tối đa, message vẫn nằm ở queue gốc để được redeliver tiếp cho consumer.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Trong Artemis, address dùng anycast có hành vi định tuyến nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gửi bản sao tới mọi queue đang gắn với cùng address.'
+            explanation: 'Sai. Nhân bản message tới tất cả các queue gắn với address là hành vi của `MULTICAST` routing, không phải `ANYCAST`.'
+          - id: B
+            answer: 'Luôn gửi message trực tiếp tới một consumer được chỉ tên.'
+            explanation: 'Sai. Artemis định tuyến từ address vào queue, sau đó consumer đọc từ queue chứ không gửi đích danh theo tên consumer.'
+          - id: C
+            answer: 'Chỉ phát message tới durable topic subscription.'
+            explanation: 'Sai. `ANYCAST` dùng cho ngữ nghĩa point-to-point (tương ứng JMS Queue), không phải topic subscription.'
+          - id: D
+            answer: 'Định tuyến message tới một queue phù hợp để tiêu thụ.'
+            explanation: 'Đúng. Với `ANYCAST` routing trên một address, mỗi message chỉ được đưa vào một queue gắn với address đó (và một consumer đọc từ queue đó sẽ xử lý), mô phỏng mô hình point-to-point.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Trong Artemis, multicast routing phù hợp với kịch bản nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giao message vào một queue duy nhất để cạnh tranh.'
+            explanation: 'Sai. Đưa vào một queue duy nhất để các consumer cạnh tranh là mục đích của `ANYCAST` routing.'
+          - id: B
+            answer: 'Gửi bản sao tới các queue `MULTICAST` thỏa bộ lọc.'
+            explanation: 'Đúng. Khi address dùng `MULTICAST` (mô hình pub/sub hoặc JMS Topic), mỗi message đến address sẽ được nhân bản vào tất cả các multicast queue (subscription) đang gắn với address đó và khớp bộ lọc.'
+          - id: C
+            answer: 'Chỉ phân phối message tới consumer nhận sớm nhất.'
+            explanation: 'Sai. Các subscription multicast độc lập đều nhận được bản sao riêng chứ không cạnh tranh ai nhận trước.'
+          - id: D
+            answer: 'Tự chọn node broker có bộ nhớ trống lớn nhất.'
+            explanation: 'Sai. `MULTICAST` là kiểu định tuyến address-to-queue bên trong broker, không phải thuật toán chọn node theo dung lượng RAM.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Quan hệ giữa address và queue trong ActiveMQ Artemis được mô tả đúng nhất ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Queue làm nhiệm vụ định tuyến; address lưu message.'
+            explanation: 'Sai. Vai trò bị đảo ngược: chính address mới là điểm tiếp nhận và định tuyến, còn queue mới là nơi lưu trữ message.'
+          - id: B
+            answer: 'Address định tuyến message; queue giữ message để nhận.'
+            explanation: 'Đúng. Trong kiến trúc lõi của Artemis, `Address` đóng vai trò đích logic tiếp nhận và định tuyến message (theo `ANYCAST` hoặc `MULTICAST`) tới một hoặc nhiều `Queue` thực sự chứa message chờ consumer tiêu thụ.'
+          - id: C
+            answer: 'Queue chỉ là bí danh address và không lưu message riêng.'
+            explanation: 'Sai. Queue là thực thể lưu trữ thực sự (lưu trạng thái message, filter và vị trí giao cho consumer), có thể tồn tại nhiều queue trên cùng một address.'
+          - id: D
+            answer: 'Mỗi address chỉ có thể liên kết với đúng một queue.'
+            explanation: 'Sai. Một address (đặc biệt với `MULTICAST` hoặc khi cấu hình nhiều queue) có thể liên kết tới nhiều queue khác nhau.'
+        correctAnswerId: B
+      - index: 7
+        question: 'Trong ActiveMQ Classic, Virtual Topic hữu ích khi muốn làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng một queue chung để mọi nhóm consumer chia nhau.'
+            explanation: 'Sai. Nếu mọi nhóm consumer dùng chung một queue thì mỗi message chỉ tới được một nhóm thay vì phát bản sao cho tất cả các nhóm.'
+          - id: B
+            answer: 'Một message topic chỉ tới một client đang kết nối.'
+            explanation: 'Sai. Virtual Topic không nhằm thu hẹp topic về chỉ một client duy nhất, mà nhằm cho phép mỗi hệ thống consumer chia tải bằng nhiều instance queue.'
+          - id: C
+            answer: 'Cho các nhóm queue nhận bản sao và chia tải riêng.'
+            explanation: 'Đúng. Với Virtual Topic (ví dụ `VirtualTopic.Orders` ánh xạ sang các `Consumer.<Group>.VirtualTopic.Orders`), mỗi nhóm dịch vụ có queue riêng nhận bản sao đầy đủ nhưng bên trong từng nhóm vẫn chạy competing consumers để scale ngang.'
+          - id: D
+            answer: 'Tạo một durable subscription chung cho mọi nhóm consumer.'
+            explanation: 'Sai. Ở Classic (JMS 1.1), durable topic subscription thông thường không hỗ trợ nhiều consumer đọc song song trên cùng một subscription, đó chính là hạn chế mà Virtual Topic khắc phục.'
+        correctAnswerId: C
+      - index: 8
+        question: 'Khi chuyển JMS client từ ActiveMQ Classic sang Artemis, cần kiểm tra gì để tránh gửi hoặc nhận sai destination?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kiểm tra số thread listener và giá trị prefetch của consumer.'
+            explanation: 'Sai. Số thread và prefetch ảnh hưởng đến thông lượng/độ trễ chứ không làm client gửi nhầm sang queue hoặc topic khác.'
+          - id: B
+            answer: 'Kiểm tra mức sử dụng heap và thời gian thu gom rác.'
+            explanation: 'Sai. Các chỉ số JVM heap/GC thuộc về hiệu năng bộ nhớ, không quyết định cách ánh xạ tên destination giữa Classic và Artemis.'
+          - id: C
+            answer: 'Kiểm tra TTL và độ ưu tiên của message trên client.'
+            explanation: 'Sai. TTL và priority chỉ ảnh hưởng vòng đời và thứ tự giao message, không gây định tuyến nhầm tên destination.'
+          - id: D
+            answer: 'Kiểm tra giao thức client và destination trên broker Artemis.'
+            explanation: 'Đúng. Cần kiểm tra driver/giao thức (Artemis Core, AMQP hay OpenWire) và cấu hình ánh xạ tên/prefix destination hoặc `anycast`/`multicast` address trên Artemis (như cách xử lý `VirtualTopic` hoặc `auto-create-queues`) để đảm bảo khớp đích gửi-nhận.'
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Bảo mật, Vận hành và Kiểm thử ActiveMQ"
+    questions:
+      - index: 0
+        question: 'Để consumer chỉ đọc được queue được cấp quyền, broker cần kết hợp gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Sử dụng selector để lọc message theo tên consumer.'
+            explanation: 'Sai. Message selector là biểu thức lọc phía consumer tự khai báo, không phải cơ chế bảo mật ngăn consumer đọc trái phép queue khác.'
+          - id: B
+            answer: 'Cấp quyền gửi trên topic rồi dùng lại cho mọi queue.'
+            explanation: 'Sai. Quyền gửi (send/produce) trên một topic không đồng nghĩa với quyền đọc (consume) tách biệt trên từng queue cụ thể.'
+          - id: C
+            answer: 'Xác thực danh tính và phân quyền trên destination.'
+            explanation: 'Đúng. Broker cần xác thực người dùng/ứng dụng (authentication) để xác định role/principal, rồi áp dụng kiểm soát truy cập (authorization như `security-settings` trên Artemis hoặc `authorizationPlugin` trên Classic) giới hạn quyền `consume`/`send` theo từng queue/address.'
+          - id: D
+            answer: 'Bật TLS và dùng chung một tài khoản cho mọi consumer.'
+            explanation: 'Sai. TLS chỉ mã hóa đường truyền; nếu mọi consumer dùng chung một tài khoản thì broker không thể phân biệt quyền đọc giữa các consumer.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Khi Java client kết nối broker qua TLS, bước nào giúp giảm giả mạo máy chủ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Xác minh chuỗi chứng chỉ qua truststore và hostname broker.'
+            explanation: 'Đúng. Client cần cấu hình `trustStore` chứa CA/chứng chỉ tin cậy để xác thực chữ ký chuỗi chứng chỉ và bật kiểm tra hostname (`verifyHostName`), ngăn chặn tấn công trung gian (MITM) hoặc giả mạo broker.'
+          - id: B
+            answer: 'Dùng username/password thay việc xác minh broker.'
+            explanation: 'Sai. Username/password chỉ xác thực client với server; nếu không xác minh chứng chỉ server trước thì client có thể gửi luôn mật khẩu cho kẻ giả mạo.'
+          - id: C
+            answer: 'Dùng cổng TLS nhưng tắt xác minh danh tính broker.'
+            explanation: 'Sai. Tắt xác minh chứng chỉ (`trustAll=true`) vẫn mã hóa gói tin nhưng mở toang nguy cơ kết nối tới máy chủ giả mạo.'
+          - id: D
+            answer: 'Chỉ kiểm tra tên host, bỏ qua chuỗi chứng chỉ.'
+            explanation: 'Sai. Nếu không xác minh chuỗi chứng chỉ bởi CA tin cậy trong truststore thì kẻ tấn công có thể tự ký chứng chỉ giả chứa đúng hostname của broker.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Muốn điều tra queue ùn tắc và message xử lý lỗi ở ActiveMQ, bộ metrics nào phù hợp nhất?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Queue depth, dequeue rate, producer count và CPU.'
+            explanation: 'Sai. Thiếu chỉ số về số lần giao lại (`redelivery`) và số message chết (`DLQ count`) nên khó đánh giá mức độ message xử lý lỗi.'
+          - id: B
+            answer: 'DLQ count, enqueue rate, connection count và uptime.'
+            explanation: 'Sai. Thiếu `queue depth` (hoặc message count) và `inflight` nên không thấy rõ lượng message đang tồn đọng hoặc đang chờ ack ở consumer.'
+          - id: C
+            answer: 'Inflight count, redelivery count, heap usage và clients.'
+            explanation: 'Sai. Thiếu `queue depth` và `DLQ count` khiến khó nắm quy mô hàng đợi ùn tắc và số lượng message đã rơi vào dead-letter.'
+          - id: D
+            answer: 'Queue depth, inflight, redelivery count và DLQ count.'
+            explanation: 'Đúng. `Queue depth` cho biết mức độ ùn ứ, `inflight` phản ánh số message đang giao chưa ack, còn `redelivery count` và `DLQ count` chỉ ra trực tiếp các message gặp lỗi lặp lại.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Khi consumer chậm làm queue tăng nhanh, điều chỉnh nào có thể giúp giảm quá tải?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Bỏ việc ack để broker không thấy message đã nhận.'
+            explanation: 'Sai. Không ack khiến message bị giữ ở trạng thái unacknowledged/inflight, gây tắc hoặc kích hoạt redelivery/hết bộ nhớ nặng hơn.'
+          - id: B
+            answer: 'Tăng prefetch không giới hạn cho mọi consumer.'
+            explanation: 'Sai. Prefetch quá lớn khiến broker đẩy dồn hàng loạt message vào RAM của một consumer chậm, làm các consumer khác rảnh rỗi không nhận được việc và dễ gây OOM.'
+          - id: C
+            answer: 'Tăng TTL của toàn bộ message khi hàng đợi đang lớn.'
+            explanation: 'Sai. Kéo dài TTL làm các message tồn đọng sống lâu hơn trong queue chứ không tăng tốc độ tiêu thụ hay giải tỏa áp lực xử lý.'
+          - id: D
+            answer: 'Điều chỉnh prefetch và concurrency khi cần.'
+            explanation: 'Đúng. Giảm prefetch/consumer window size để phân bổ công việc công bằng hơn cho các consumer nhanh, kết hợp tăng concurrency (số consumer đọc song song) giúp tăng tổng thông lượng xử lý.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Để kiểm thử redelivery của message không được ack, cách nào hiệu quả?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ngắt consumer sau khi ack thành công rồi đọc queue.'
+            explanation: 'Sai. Sau khi consumer đã ack thành công thì broker xóa message khỏi queue, nên sẽ không có hiện tượng redelivery xảy ra.'
+          - id: B
+            answer: 'Yêu cầu producer gửi lại rồi kiểm tra số message mới.'
+            explanation: 'Sai. Producer gửi lại sẽ tạo ra một message mới với `JMSMessageID` khác, không phải kiểm thử cơ chế redelivery của broker.'
+          - id: C
+            answer: 'Ngắt consumer trước ack, kiểm tra message giao lại.'
+            explanation: 'Đúng. Sử dụng chế độ `CLIENT_ACKNOWLEDGE` hoặc transacted session, nhận message rồi đóng session/consumer (hoặc rollback) trước khi ack/commit, sau đó cho consumer khác đọc lại và xác nhận message được giao lại (thường kèm `JMSRedelivered=true`).'
+          - id: D
+            answer: 'Đóng session sau commit và kiểm tra message đã nhận.'
+            explanation: 'Sai. Sau khi `session.commit()`, message đã được xác nhận tiêu thụ hoàn tất nên broker sẽ không giao lại nữa.'
+        correctAnswerId: C

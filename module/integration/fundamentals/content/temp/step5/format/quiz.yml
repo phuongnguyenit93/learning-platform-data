@@ -1,0 +1,886 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm tích hợp, Giao tiếp đồng bộ và bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Mục đích chính của hợp đồng tích hợp giữa hai hệ thống là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thống nhất lời gọi, dữ liệu và kết quả trả về"
+            explanation: "Đúng vì hợp đồng tích hợp (interface/API/message contract) định nghĩa rõ giao thức gọi, cấu trúc dữ liệu đầu vào/đầu ra và mã lỗi để hai bên giao tiếp ổn định."
+          - id: B
+            answer: "Thống nhất công nghệ lưu trữ dữ liệu của hai hệ thống"
+            explanation: "Sai vì mỗi hệ thống có thể tự chọn cơ sở dữ liệu phù hợp (SQL, NoSQL...) miễn là tuân thủ đúng hợp đồng trao đổi ở biên tích hợp."
+          - id: C
+            answer: "Thống nhất ngôn ngữ lập trình cho mọi thành phần"
+            explanation: "Sai vì tích hợp qua hợp đồng chuẩn (như HTTP/JSON, gRPC, message) cho phép các dịch vụ viết bằng ngôn ngữ khác nhau vẫn phối hợp được."
+          - id: D
+            answer: "Thống nhất cấu trúc lớp nội bộ của từng ứng dụng"
+            explanation: "Sai vì mô hình lớp nội bộ thuộc phạm vi thiết kế riêng của từng ứng dụng và nên được che giấu sau hợp đồng tích hợp."
+        correctAnswerId: A
+      - index: 1
+        question: "Cách thiết kế nào giúp giảm phụ thuộc khi hai ứng dụng cần tích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho bên gọi truy cập trực tiếp các bảng dữ liệu lõi"
+            explanation: "Sai vì tích hợp trực tiếp qua bảng database lõi gây gắn kết chặt (tight coupling); chỉ cần đổi schema nội bộ là bên gọi bị hỏng."
+          - id: B
+            answer: "Cho hai ứng dụng dùng chung các lớp nghiệp vụ nội bộ"
+            explanation: "Sai vì chia sẻ mã lớp nghiệp vụ nội bộ khiến hai ứng dụng phụ thuộc vào chu kỳ build, phiên bản và thay đổi nội tại của nhau."
+          - id: C
+            answer: "Ẩn chi tiết xử lý sau một giao diện ổn định"
+            explanation: "Đúng vì đóng gói logic nội bộ sau một API hoặc schema giao tiếp ổn định giúp mỗi bên tự do thay đổi cài đặt bên trong mà không phá vỡ bên còn lại."
+          - id: D
+            answer: "Để bên gọi tự quyết định logic xử lý của bên nhận"
+            explanation: "Sai vì đẩy logic xử lý sang bên gọi làm rò rỉ trách nhiệm miền nghiệp vụ và tăng phụ thuộc chéo giữa hai hệ thống."
+        correctAnswerId: C
+      - index: 2
+        question: "Đặc điểm của giao tiếp request-response đồng bộ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bên gọi ghi message rồi xử lý tiếp không đợi kết quả"
+            explanation: "Sai vì mô hình gửi message rồi đi tiếp không chờ phản hồi là đặc trưng của giao tiếp bất đồng bộ (fire-and-forget/messaging)."
+          - id: B
+            answer: "Bên gọi chờ phản hồi của bên nhận cho yêu cầu hiện tại"
+            explanation: "Đúng vì trong request-response đồng bộ, bên gọi gửi yêu cầu và đợi bên nhận xử lý xong để trả về kết quả (hoặc lỗi) trước khi tiếp tục luồng đó."
+          - id: C
+            answer: "Bên nhận phát thông báo sau mọi thay đổi trạng thái"
+            explanation: "Sai vì việc phát thông báo mỗi khi trạng thái thay đổi mô tả kiến trúc event-driven/pub-sub, không phải đặc điểm của request-response đồng bộ."
+          - id: D
+            answer: "Bên nhận gửi dữ liệu định kỳ không cần lời gọi trước"
+            explanation: "Sai vì gửi dữ liệu định kỳ mà không có yêu cầu trước là cơ chế đẩy/đồng bộ theo lịch (push/batch), không phải request-response."
+        correctAnswerId: B
+      - index: 3
+        question: "Đặc điểm của giao tiếp bất đồng bộ qua message là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bên gửi phải đợi bên nhận hoàn tất toàn bộ nghiệp vụ"
+            explanation: "Sai vì chờ bên nhận hoàn tất toàn bộ nghiệp vụ là hành vi đồng bộ; giao tiếp bất đồng bộ tách rời thời gian xử lý của hai bên."
+          - id: B
+            answer: "Bên gửi có thể tiếp tục sau khi bàn giao message"
+            explanation: "Đúng vì khi message đã được gửi tới broker/hàng đợi thành công, bên gửi có thể tiếp tục công việc khác mà không cần chờ bên nhận xử lý xong."
+          - id: C
+            answer: "Bên nhận cần mở kết nối đồng bộ với từng bên gửi"
+            explanation: "Sai vì các bên giao tiếp gián tiếp qua message broker hoặc hàng đợi trung gian thay vì giữ kết nối đồng bộ trực tiếp với nhau."
+          - id: D
+            answer: "Bên nhận phải trả dữ liệu trong cùng một HTTP response"
+            explanation: "Sai vì giao tiếp bất đồng bộ qua message không gắn kết quả xử lý vào cùng một HTTP response ban đầu."
+        correctAnswerId: B
+      - index: 4
+        question: "Tình huống nào thường phù hợp với lời gọi API đồng bộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác nhận ngay số dư khả dụng trước khi phê duyệt"
+            explanation: "Đúng vì bước phê duyệt cần biết kết quả kiểm tra số dư ngay lập tức để quyết định cho phép hay từ chối giao dịch."
+          - id: B
+            answer: "Gửi bản tổng hợp hoạt động để xử lý lúc nửa đêm"
+            explanation: "Sai vì tổng hợp dữ liệu theo lịch ban đêm chấp nhận độ trễ cao, phù hợp hơn với batch job hoặc hàng đợi nền."
+          - id: C
+            answer: "Phát thông báo đổi trạng thái cho nhiều hệ thống"
+            explanation: "Sai vì phát tán sự kiện cho nhiều hệ thống cùng lúc phù hợp với pub/sub bất đồng bộ để tránh phụ thuộc thời gian thực vào mọi bên nhận."
+          - id: D
+            answer: "Đưa hàng nghìn tác vụ hình ảnh vào hàng đợi nền"
+            explanation: "Sai vì xử lý hàng loạt ảnh tốn thời gian nên chạy bất đồng bộ qua worker queue thay vì giữ kết nối API đồng bộ."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi lưu lượng tạo tác vụ tăng đột biến, hàng đợi hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc worker xử lý mọi tác vụ trước khi phản hồi HTTP"
+            explanation: "Sai vì hàng đợi giúp tách khâu tiếp nhận khỏi khâu xử lý nặng để trả phản hồi nhanh, không ép xử lý hết trong request HTTP."
+          - id: B
+            answer: "Thay đổi hợp đồng để bên gửi không cần kiểm tra dữ liệu"
+            explanation: "Sai vì hàng đợi chỉ đóng vai trò bộ đệm lưu chuyển thông điệp, không loại bỏ trách nhiệm validate dữ liệu đầu vào."
+          - id: C
+            answer: "Loại bỏ nhu cầu theo dõi độ trễ và số tác vụ tồn"
+            explanation: "Sai vì khi dùng hàng đợi càng cần giám sát queue depth và thời gian chờ để phát hiện nghẽn cổ chai hoặc scale worker kịp thời."
+          - id: D
+            answer: "Đệm công việc theo năng lực xử lý của các worker"
+            explanation: "Đúng vì hàng đợi hấp thụ xung tải (load leveling), giữ lại các tác vụ tăng đột biến để worker tiêu thụ ổn định theo tốc độ xử lý thực tế."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong mô hình API, request thường mang thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết quả xử lý cuối cùng của hệ thống được gọi"
+            explanation: "Sai vì kết quả xử lý nằm trong response do server trả về, không phải thông tin trong request ban đầu."
+          - id: B
+            answer: "Vị trí message đang nằm trong hàng đợi của broker"
+            explanation: "Sai vì vị trí offset hay trạng thái nội bộ trong broker là khái niệm của hệ thống messaging, không phải nội dung của API request."
+          - id: C
+            answer: "Thao tác mong muốn cùng tham số và dữ liệu đầu vào"
+            explanation: "Đúng vì một API request truyền đạt hành động/endpoint cần gọi kèm các tham số, header và payload dữ liệu để bên nhận thực thi."
+          - id: D
+            answer: "Cam kết rằng bên nhận đã hoàn tất mọi thao tác"
+            explanation: "Sai vì request chỉ là yêu cầu được gửi đi từ client, chưa thể khẳng định bên nhận đã xử lý thành công."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Command, Event, Luồng dữ liệu và Chuyển đổi hợp đồng"
+    questions:
+      - index: 0
+        question: "Sự kiện OrderPaid nên được hiểu theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ra lệnh cho một thành phần thực hiện thanh toán"
+            explanation: "Sai vì ra lệnh thực hiện một hành động (ví dụ `PayOrder`) là bản chất của command, không phải event đặt tên ở thì quá khứ."
+          - id: B
+            answer: "Yêu cầu lấy trạng thái mới nhất của đơn hàng"
+            explanation: "Sai vì yêu cầu đọc dữ liệu là một query/request, không phải sự kiện thông báo trạng thái đã diễn ra."
+          - id: C
+            answer: "Yêu cầu hủy giao dịch đang chờ xác nhận"
+            explanation: "Sai vì `OrderPaid` mang nghĩa đơn hàng đã được thanh toán, hoàn toàn không phải mệnh lệnh hủy giao dịch."
+          - id: D
+            answer: "Thông báo một sự thật nghiệp vụ đã xảy ra"
+            explanation: "Đúng vì domain event như `OrderPaid` (dạng quá khứ) ghi nhận một sự kiện nghiệp vụ đã hoàn tất để các thành phần quan tâm tự phản ứng."
+        correctAnswerId: D
+      - index: 1
+        question: "Khác biệt thường gặp giữa command và event là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Command ghi nhận sự kiện; event yêu cầu thực thi ngay"
+            explanation: "Sai vì phát biểu này đảo ngược hoàn toàn vai trò giữa command và event."
+          - id: B
+            answer: "Command chỉ áp dụng cho API; event chỉ áp dụng cho SQL"
+            explanation: "Sai vì cả command và event đều là mẫu thông điệp kiến trúc có thể truyền qua API, queue hoặc event broker, không giới hạn riêng vào SQL."
+          - id: C
+            answer: "Command phải gửi cho nhiều bên; event chỉ cho một bên"
+            explanation: "Sai vì ngược lại: command thường hướng tới một bên xử lý cụ thể, còn event có thể được nhiều subscriber cùng lắng nghe."
+          - id: D
+            answer: "Command yêu cầu hành động; event báo việc đã xảy ra"
+            explanation: "Đúng vì command mang ý định chỉ thị thực hiện một tác vụ cụ thể, trong khi event công bố một sự kiện đã diễn ra trong quá khứ."
+        correctAnswerId: D
+      - index: 2
+        question: "Với pub/sub, một sự kiện có nhiều subscriber được xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi subscriber đều phải xử lý chung một giao dịch DB"
+            explanation: "Sai vì trong pub/sub các subscriber là những dịch vụ độc lập, xử lý sự kiện theo luồng và giao dịch riêng của mình."
+          - id: B
+            answer: "Chỉ subscriber đầu tiên đăng ký mới nhận được sự kiện"
+            explanation: "Sai vì mô hình hàng đợi cạnh tranh (competing consumers) mới chỉ giao cho một consumer, còn pub/sub phân phối cho mọi subscription."
+          - id: C
+            answer: "Mỗi subscription có thể nhận sự kiện để xử lý riêng"
+            explanation: "Đúng vì trong mô hình publish-subscribe, cùng một sự kiện phát ra sẽ được chuyển tới từng subscription độc lập để xử lý nghiệp vụ riêng."
+          - id: D
+            answer: "Mọi subscriber phải gọi lại API đồng bộ trước khi nhận"
+            explanation: "Sai vì broker chủ động phân phối (hoặc cho subscriber kéo) bản sao sự kiện qua kênh đăng ký mà không bắt buộc gọi API đồng bộ trước."
+        correctAnswerId: C
+      - index: 3
+        question: "Với hàng đợi có nhiều worker cạnh tranh trong cùng nhóm, điều gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi message đều chuyển đồng thời cho mọi worker của nhóm"
+            explanation: "Sai vì nếu mọi worker trong cùng nhóm đều xử lý cùng một message thì công việc sẽ bị làm trùng lặp."
+          - id: B
+            answer: "Mỗi message được phân phối cho một worker trong nhóm"
+            explanation: "Đúng vì mẫu competing consumers chia tải bằng cách giao mỗi message cho duy nhất một worker rảnh trong cùng nhóm xử lý."
+          - id: C
+            answer: "Mỗi worker xử lý tất cả message theo cùng một thứ tự"
+            explanation: "Sai vì khi nhiều worker cùng lấy message song song từ hàng đợi để chia tải, không có chuyện mọi worker đều xử lý toàn bộ message."
+          - id: D
+            answer: "Mỗi worker tự tạo bản sao message cho nhóm khác nhận"
+            explanation: "Sai vì việc nhân bản sự kiện sang nhiều nhóm subscription do broker đảm nhiệm ở tầng routing/topic, không phải do từng worker tự sao chép."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi nào tích hợp theo lô (batch) thường là lựa chọn hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi tổng hợp dữ liệu lớn theo lịch và chấp nhận độ trễ"
+            explanation: "Đúng vì xử lý batch tối ưu thông lượng khi gom khối lượng dữ liệu lớn chạy theo chu kỳ (hàng giờ/hàng đêm) và không đòi hỏi cập nhật tức thời."
+          - id: B
+            answer: "Khi người dùng cần kết quả tức thì cho từng thao tác"
+            explanation: "Sai vì nhu cầu phản hồi tức thì cho từng thao tác đòi hỏi gọi API đồng bộ thay vì đợi đến lịch chạy batch."
+          - id: C
+            answer: "Khi nhiều bên cần phản ứng ngay sau mỗi thay đổi"
+            explanation: "Sai vì phản ứng ngay theo từng thay đổi là thế mạnh của kiến trúc hướng sự kiện (event-driven/streaming), không phải batch."
+          - id: D
+            answer: "Khi giao dịch cần xác nhận trong vài mili giây"
+            explanation: "Sai vì yêu cầu độ trễ mức mili giây không thể chờ chu kỳ gom lô của batch processing."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi dữ liệu cảm biến phát sinh liên tục, stream processing phù hợp vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xử lý được dữ liệu sau khi đóng toàn bộ tập tin"
+            explanation: "Sai vì phải đợi đóng file hoặc kết thúc tập dữ liệu mới xử lý là đặc điểm của batch processing."
+          - id: B
+            answer: "Yêu cầu phải chờ đủ dữ liệu cho một kỳ tổng hợp"
+            explanation: "Sai vì stream processing xử lý liên tục từng sự kiện hoặc theo cửa sổ trượt mà không cần chờ hết cả kỳ dữ liệu lớn như batch."
+          - id: C
+            answer: "Xử lý bản ghi ngay khi dòng dữ liệu tiếp tục đến"
+            explanation: "Đúng vì stream processing xử lý gia tăng (incremental) trên luồng dữ liệu vô hạn ngay khi các bản ghi cảm biến mới vừa phát sinh."
+          - id: D
+            answer: "Chỉ hỗ trợ truy vấn đồng bộ một bản ghi tại một thời điểm"
+            explanation: "Sai vì stream processing có thể tổng hợp, lọc và tính toán liên tục trên luồng sự kiện lớn chứ không bị giới hạn vào truy vấn đơn lẻ đồng bộ."
+        correctAnswerId: C
+      - index: 6
+        question: "Change Data Capture (CDC) thường thu thập thay đổi từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhật ký thay đổi dữ liệu hoặc cơ chế ghi nhận tương tự"
+            explanation: "Đúng vì CDC thường đọc từ transaction log/WAL của cơ sở dữ liệu (hoặc cơ chế theo dõi thay đổi tương đương) để phát hiện insert, update, delete với chi phí thấp."
+          - id: B
+            answer: "Bộ nhớ cache của trình duyệt gửi request đến API"
+            explanation: "Sai vì cache trình duyệt chỉ lưu bản sao phía client và không phản ánh các thay đổi dữ liệu gốc trong cơ sở dữ liệu."
+          - id: C
+            answer: "Thông tin xác thực trong header của mọi HTTP request"
+            explanation: "Sai vì header xác thực chỉ phục vụ nhận diện và kiểm tra quyền truy cập, không ghi nhận biến động dữ liệu."
+          - id: D
+            answer: "Tập tin cấu hình triển khai của ứng dụng tiêu thụ"
+            explanation: "Sai vì file cấu hình triển khai chứa thiết lập môi trường chứ không lưu nhật ký thay đổi bản ghi dữ liệu."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi hai hệ thống đặt tên trường khác nhau, lớp mapping nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển tên và cấu trúc dữ liệu giữa hai hợp đồng"
+            explanation: "Đúng vì lớp chuyển đổi/Anti-Corruption Layer thực hiện ánh xạ tên trường, kiểu và cấu trúc giữa hợp đồng ngoài và mô hình nội bộ để giữ hai bên độc lập."
+          - id: B
+            answer: "Buộc cả hai hệ thống đổi tên trường trong database"
+            explanation: "Sai vì ép sửa schema database nội bộ làm mất tính độc lập, nhất là khi tích hợp với hệ thống đối tác hoặc legacy không thể sửa."
+          - id: C
+            answer: "Thay đổi giao thức mạng để tự suy ra tên dữ liệu"
+            explanation: "Sai vì giao thức mạng (HTTP, TCP...) chỉ truyền tải byte/frame, không có khả năng tự suy diễn ngữ nghĩa tên trường nghiệp vụ."
+          - id: D
+            answer: "Bỏ kiểm tra kiểu dữ liệu để tăng khả năng tương thích"
+            explanation: "Sai vì bỏ kiểm tra kiểu dữ liệu dễ để lọt lỗi ngầm vào tầng nghiệp vụ thay vì chuyển đổi rõ ràng và an toàn."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Hợp đồng dữ liệu, Phiên bản hóa, Schema và Truy dấu"
+    questions:
+      - index: 0
+        question: "Một hợp đồng API cần mô tả nội dung nào để client tích hợp ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu trúc bảng, chỉ mục và khóa ngoại của database"
+            explanation: "Sai vì thiết kế database là chi tiết nội bộ của provider; công bố ra hợp đồng sẽ làm client phụ thuộc vào lưu trữ bên trong."
+          - id: B
+            answer: "Danh sách luồng xử lý nội bộ và các private method"
+            explanation: "Sai vì luồng xử lý nội bộ và hàm private có thể refactor liên tục mà không thuộc giao diện tích hợp bên ngoài."
+          - id: C
+            answer: "Địa chỉ máy phát triển và toàn bộ biến môi trường"
+            explanation: "Sai vì thông tin máy phát triển và biến môi trường mang tính hạ tầng cục bộ/nhạy cảm, không phải nội dung của hợp đồng API."
+          - id: D
+            answer: "Đường gọi, định dạng dữ liệu, quy tắc và mã lỗi"
+            explanation: "Đúng vì client cần biết chính xác endpoint, schema request/response, quy tắc ràng buộc và cấu trúc mã lỗi để tích hợp và xử lý ngoại lệ ổn định."
+        correctAnswerId: D
+      - index: 1
+        question: "Consumer-driven contract test chủ yếu xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Provider luôn đạt hiệu năng yêu cầu khi chịu tải lớn"
+            explanation: "Sai vì kiểm tra hiệu năng khi tải lớn là nhiệm vụ của load/stress test, không phải contract test."
+          - id: B
+            answer: "Provider đáp ứng tương tác mà consumer kỳ vọng"
+            explanation: "Đúng vì trong consumer-driven contract testing, consumer định nghĩa các kỳ vọng request/response và provider chạy kiểm thử để bảo đảm không phá vỡ hợp đồng đó."
+          - id: C
+            answer: "Consumer có quyền truy cập tất cả endpoint của provider"
+            explanation: "Sai vì hợp đồng chỉ kiểm tra những tương tác consumer thực sự dùng, không yêu cầu mở quyền truy cập toàn bộ endpoint."
+          - id: D
+            answer: "Consumer và provider dùng cùng một phiên bản database"
+            explanation: "Sai vì contract test kiểm tra giao tiếp qua biên hợp đồng giữa các dịch vụ độc lập, không ép dùng chung database."
+        correctAnswerId: B
+      - index: 2
+        question: "Thay đổi nào thường tương thích ngược với client đọc JSON bỏ qua trường lạ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa trường response mà client đang đọc để hiển thị"
+            explanation: "Sai vì xóa trường đang được client sử dụng sẽ làm hỏng giao diện hoặc gây lỗi thiếu dữ liệu ở phía client."
+          - id: B
+            answer: "Đổi kiểu trường định danh từ chuỗi thành đối tượng"
+            explanation: "Sai vì thay đổi kiểu dữ liệu từ primitive sang object là breaking change, khiến bộ giải mã JSON của client cũ bị lỗi parse."
+          - id: C
+            answer: "Đổi tên một thuộc tính đang được client sử dụng"
+            explanation: "Sai vì đổi tên thuộc tính đang dùng khiến client cũ không tìm thấy trường cũ để đọc."
+          - id: D
+            answer: "Thêm trường không bắt buộc vào response hiện hữu"
+            explanation: "Đúng vì client bỏ qua các trường chưa biết (tolerant reader) vẫn đọc bình thường các trường cũ khi API bổ sung thêm trường tùy chọn."
+        correctAnswerId: D
+      - index: 3
+        question: "Thay đổi nào có nguy cơ phá vỡ hợp đồng dữ liệu đang dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi kiểu của trường hiện hữu từ số sang chuỗi"
+            explanation: "Đúng vì đổi kiểu dữ liệu của trường đang dùng (ví dụ `123` thành `\"123\"`) làm hỏng quá trình deserialization và logic ép kiểu của client hiện hữu."
+          - id: B
+            answer: "Thêm một trường tùy chọn mà client không sử dụng"
+            explanation: "Sai vì bổ sung trường tùy chọn mà giữ nguyên các trường cũ thường tương thích ngược với các client chuẩn."
+          - id: C
+            answer: "Bổ sung ví dụ cho tài liệu của endpoint hiện hữu"
+            explanation: "Sai vì thêm ví dụ minh họa trong tài liệu không làm thay đổi payload hay hành vi thực tế của API."
+          - id: D
+            answer: "Thêm endpoint độc lập chưa được client cũ gọi"
+            explanation: "Sai vì thêm endpoint mới hoàn toàn không ảnh hưởng đến các endpoint mà client cũ đang sử dụng."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi phải triển khai phiên bản API mới có thay đổi phá vỡ, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển mọi client sang bản mới ngay khi server triển khai"
+            explanation: "Sai vì không thể ép tất cả client bên ngoài nâng cấp đồng thời ngay lập tức; làm vậy sẽ gây gián đoạn dịch vụ."
+          - id: B
+            answer: "Giữ nguyên số phiên bản dù đã thay đổi hợp đồng dữ liệu"
+            explanation: "Sai vì giữ nguyên version khi có breaking change làm client không phân biệt được hợp đồng cũ và mới để chuyển đổi an toàn."
+          - id: C
+            answer: "Ẩn thông tin thay đổi để client chỉ phát hiện khi lỗi"
+            explanation: "Sai vì che giấu thay đổi khiến đối tác tích hợp gặp sự cố bất ngờ ở production mà không có kế hoạch nâng cấp."
+          - id: D
+            answer: "Công bố lịch chuyển đổi và thời gian duy trì bản cũ"
+            explanation: "Đúng vì cần vận hành song song bản cũ trong giai đoạn chuyển tiếp, thông báo deprecation và công bố rõ thời hạn ngừng hỗ trợ để client kịp nâng cấp."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong một event schema, thêm trường bắt buộc có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Producer cũ luôn tự bổ sung giá trị mới mà không đổi mã"
+            explanation: "Sai vì producer phiên bản cũ chưa biết đến trường mới nên không thể tự sinh giá trị cho trường đó nếu chưa cập nhật."
+          - id: B
+            answer: "Producer cũ có thể thiếu trường bắt buộc theo schema mới"
+            explanation: "Đúng vì nếu consumer hoặc schema registry kiểm tra theo schema mới có trường bắt buộc (không có giá trị mặc định), các event do producer cũ phát ra sẽ bị lỗi xác thực hoặc giải mã."
+          - id: C
+            answer: "Consumer cũ sẽ không thể nhận bất kỳ message nào từ broker"
+            explanation: "Sai vì vấn đề trực tiếp của việc thêm trường bắt buộc là vi phạm tính tương thích ngược đối với dữ liệu do producer cũ tạo hoặc khi thiếu default, không phải broker chặn toàn bộ kết nối."
+          - id: D
+            answer: "Broker tự chuyển mọi payload cũ sang trường mới được thêm"
+            explanation: "Sai vì message broker chỉ lưu trữ và chuyển tiếp bytes/message, không tự suy đoán giá trị nghiệp vụ để điền vào payload cũ."
+        correctAnswerId: B
+      - index: 6
+        question: "Schema registry có ích gì trong tích hợp thông điệp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự chạy toàn bộ nghiệp vụ của consumer thay cho worker"
+            explanation: "Sai vì schema registry chỉ quản lý siêu dữ liệu schema, không thực thi logic nghiệp vụ của ứng dụng consumer."
+          - id: B
+            answer: "Tự động đảm bảo mỗi event chỉ có đúng một bản sao"
+            explanation: "Sai vì ngữ nghĩa giao nhận trùng lặp hay duy nhất thuộc trách nhiệm của broker và cơ chế chống trùng ở consumer, không phải schema registry."
+          - id: C
+            answer: "Thay thế hệ thống xác thực của mọi dịch vụ gửi sự kiện"
+            explanation: "Sai vì schema registry kiểm tra cấu trúc định dạng dữ liệu chứ không đảm nhiệm xác thực danh tính người gửi."
+          - id: D
+            answer: "Quản lý schema và kiểm tra quy tắc tương thích phiên bản"
+            explanation: "Đúng vì schema registry lưu trữ tập trung các phiên bản schema (Avro, Protobuf, JSON Schema) và ngăn đăng ký các thay đổi vi phạm quy tắc tương thích."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi event có nhiều phiên bản hợp đồng, consumer nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn coi mọi message có cùng cấu trúc như bản đầu"
+            explanation: "Sai vì giả định mọi message đều giống bản đầu sẽ gây lỗi deserialize hoặc mất dữ liệu khi nhận được event phiên bản mới."
+          - id: B
+            answer: "Bỏ qua dữ liệu kiểm tra hợp đồng vì broker đã lưu"
+            explanation: "Sai vì broker không đảm bảo mọi consumer đều hiểu đúng cấu trúc nếu consumer không phân biệt phiên bản hợp đồng."
+          - id: C
+            answer: "Yêu cầu producer xóa mọi event cũ trước khi phát mới"
+            explanation: "Sai vì trong quá trình nâng cấp cuốn chiếu hoặc replay log, event cũ và mới có thể cùng tồn tại trên stream/queue."
+          - id: D
+            answer: "Nhận diện phiên bản và giải mã theo schema phù hợp"
+            explanation: "Đúng vì đọc thông tin phiên bản (qua header, trường `schemaVersion` hoặc schema ID) giúp consumer chọn đúng bộ giải mã và ánh xạ tương ứng."
+        correctAnswerId: D
+      - index: 8
+        question: "Correlation ID thường giúp ích gì trong luồng tích hợp đa dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay cho token xác thực trong tất cả lời gọi nội bộ"
+            explanation: "Sai vì Correlation ID chỉ là mã định danh dùng để truy dấu log/yêu cầu, không có giá trị chứng minh danh tính hay quyền hạn như token bảo mật."
+          - id: B
+            answer: "Thay cho phiên bản schema của các message gửi qua broker"
+            explanation: "Sai vì Correlation ID gắn với từng luồng yêu cầu cụ thể, không mô tả cấu trúc hay phiên bản dữ liệu của schema."
+          - id: C
+            answer: "Theo dấu các thao tác liên quan đến cùng một yêu cầu"
+            explanation: "Đúng vì truyền cùng một Correlation ID xuyên suốt các API và message giúp ghép nối toàn bộ log và sự kiện phát sinh từ một yêu cầu ban đầu."
+          - id: D
+            answer: "Đảm bảo mọi transaction ở nhiều hệ thống được commit"
+            explanation: "Sai vì Correlation ID phục vụ khả năng quan sát (observability), không phải giao thức điều phối commit giao dịch phân tán."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Ngữ nghĩa giao nhận, Phân vùng và Dead-letter Queue"
+    questions:
+      - index: 0
+        question: "Với cơ chế at-least-once, consumer cần chuẩn bị cho tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi message chắc chắn chỉ được chuyển đúng một lần"
+            explanation: "Sai vì đảm bảo chuyển đúng một lần không lặp thuộc mục tiêu của exactly-once, không phải at-least-once."
+          - id: B
+            answer: "Cùng một message có thể được chuyển đến nhiều lần"
+            explanation: "Đúng vì at-least-once bảo đảm không mất message bằng cách gửi lại khi thiếu xác nhận (ack), dẫn đến khả năng consumer nhận trùng cùng một message và phải xử lý idempotent."
+          - id: C
+            answer: "Mọi message đều có thứ tự toàn cục giữa các topic"
+            explanation: "Sai vì at-least-once nói về số lần giao nhận chứ không bảo đảm thứ tự toàn cục xuyên nhiều topic."
+          - id: D
+            answer: "Mọi message không cần xác nhận sau khi được xử lý"
+            explanation: "Sai vì chính cơ chế chờ ack sau khi xử lý (và phát lại nếu quá hạn ack) mới tạo nên bảo đảm at-least-once."
+        correctAnswerId: B
+      - index: 1
+        question: "Với cơ chế at-most-once, đánh đổi quan trọng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Message chắc chắn sẽ được phát lại sau khi consumer lỗi"
+            explanation: "Sai vì không phát lại sau khi lỗi (hoặc ack trước khi xử lý) mới là đặc điểm khiến message chỉ gửi tối đa một lần."
+          - id: B
+            answer: "Message có thể mất nếu lỗi đến trước khi xử lý"
+            explanation: "Đúng vì at-most-once ưu tiên không gửi lặp (ví dụ ack ngay khi nhận hoặc không retry), nên nếu consumer sập giữa chừng thì message đó sẽ bị mất."
+          - id: C
+            answer: "Message luôn được xử lý đúng một lần ở database"
+            explanation: "Sai vì ở database tác dụng phụ có thể không xảy ra lần nào nếu lỗi đến trước khi ghi."
+          - id: D
+            answer: "Message luôn giữ thứ tự trên tất cả luồng xử lý"
+            explanation: "Sai vì at-most-once quy định giới hạn số lần giao nhận tối đa, không bảo đảm thứ tự toàn cục trên mọi luồng."
+        correctAnswerId: B
+      - index: 2
+        question: "Vì sao cần chống trùng dù broker hỗ trợ đảm bảo giao nhận mạnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer luôn chỉ xử lý message khi kết nối TCP đang mở"
+            explanation: "Sai vì việc chống trùng không bắt nguồn từ việc kết nối TCP luôn mở, mà do các ranh giới giữa mạng, broker và database tách rời nhau."
+          - id: B
+            answer: "Producer không bao giờ phát lại request sau khi bị timeout"
+            explanation: "Sai vì thực tế producer thường retry khi timeout và chính điều này cũng có thể tạo thêm message trùng."
+          - id: C
+            answer: "Broker tự khóa toàn bộ bảng dữ liệu của từng consumer"
+            explanation: "Sai vì broker hoạt động tách biệt với cơ sở dữ liệu nghiệp vụ của consumer và không khóa bảng DB của consumer."
+          - id: D
+            answer: "Tác dụng phụ DB có thể nằm ngoài phạm vi đảm bảo"
+            explanation: "Đúng vì đảm bảo của broker thường chỉ bao trùm nội bộ broker/kênh truyền; ghi vào DB ngoài và gửi ack/commit offset là hai hệ thống khác nhau nên vẫn có thể xử lý trùng khi sự cố xảy ra ở ranh giới."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong hệ thống phân vùng message, thứ tự thường được đảm bảo trong phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong cùng một partition theo thứ tự message được ghi"
+            explanation: "Đúng vì các hệ thống như Kafka duy trì nhật ký bất biến theo từng partition nên thứ tự đọc luôn khớp thứ tự ghi bên trong cùng một partition."
+          - id: B
+            answer: "Giữa mọi partition của nhiều topic và mọi broker"
+            explanation: "Sai vì các partition khác nhau được ghi và tiêu thụ song song độc lập nên không bảo đảm thứ tự toàn cục giữa nhiều partition hay nhiều topic."
+          - id: C
+            answer: "Giữa mọi consumer chạy ở các vùng mạng khác nhau"
+            explanation: "Sai vì độ trễ mạng và tốc độ xử lý khác nhau giữa các consumer độc lập khiến thứ tự thực thi toàn cục không được bảo đảm."
+          - id: D
+            answer: "Giữa mọi message có cùng thời gian phát sinh nghiệp vụ"
+            explanation: "Sai vì timestamp do producer gắn có thể lệch đồng hồ hoặc tới broker ở các partition khác nhau theo thứ tự khác nhau."
+        correctAnswerId: A
+      - index: 4
+        question: "Consumer group trong một hệ thống broker thường giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhân mọi message cho tất cả thành viên của một nhóm"
+            explanation: "Sai vì nhân bản message xảy ra giữa các consumer group khác nhau, còn bên trong cùng một consumer group thì các thành viên chia nhau xử lý."
+          - id: B
+            answer: "Bắt tất cả worker dùng cùng kết nối đến database"
+            explanation: "Sai vì mỗi instance consumer trong group tự quản lý connection pool tới database riêng của mình."
+          - id: C
+            answer: "Phân chia tải xử lý các partition giữa thành viên nhóm"
+            explanation: "Đúng vì broker gán từng partition cho một consumer trong nhóm, cho phép tăng số consumer để xử lý song song và tự cân bằng lại khi có thành viên vào/ra."
+          - id: D
+            answer: "Bảo đảm nhóm khác không được đăng ký cùng một topic"
+            explanation: "Sai vì nhiều consumer group độc lập vẫn có thể cùng đăng ký đọc một topic theo nhu cầu nghiệp vụ khác nhau."
+        correctAnswerId: C
+      - index: 5
+        question: "Consumer bị lỗi sau khi ghi DB nhưng trước khi ack có thể gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Message bị broker xóa vĩnh viễn ngay khi consumer lỗi"
+            explanation: "Sai vì chưa nhận được ack nên broker coi như message chưa xử lý xong và vẫn giữ lại để giao lại."
+          - id: B
+            answer: "Message chắc chắn không bao giờ xuất hiện lại ở consumer"
+            explanation: "Sai vì không có ack đồng nghĩa broker hoặc cơ chế offset sẽ chuyển lại message đó cho lần đọc tiếp theo."
+          - id: C
+            answer: "Message được đổi cấu trúc trước khi broker gửi lại"
+            explanation: "Sai vì broker giao lại nguyên vẹn nội dung message ban đầu, không tự sửa đổi cấu trúc payload."
+          - id: D
+            answer: "Message có thể được gửi lại và xử lý trùng"
+            explanation: "Đúng vì bản ghi đã được ghi vào DB ở lần chạy trước, nhưng do broker chưa nhận ack nên sẽ gửi lại message đó ở lần sau, gây xử lý trùng nếu thiếu cơ chế chống trùng."
+        correctAnswerId: D
+      - index: 6
+        question: "Dead-letter queue thường phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu mọi phản hồi thành công để bỏ qua consumer chính"
+            explanation: "Sai vì dead-letter queue (DLQ) chỉ tiếp nhận các message thất bại sau khi vượt quá số lần thử lại hoặc không thể phân tích, không chứa message thành công."
+          - id: B
+            answer: "Lưu message lỗi để điều tra và xử lý lại"
+            explanation: "Đúng vì đưa message lỗi (poison pill) sang DLQ giúp hàng đợi chính không bị tắc nghẽn và đội vận hành có thể kiểm tra nguyên nhân, sửa lỗi rồi replay lại."
+          - id: C
+            answer: "Lưu request đang chờ xác thực để tránh kiểm tra token"
+            explanation: "Sai vì DLQ là cơ chế xử lý thông điệp lỗi trong messaging, không phải nơi lưu bypass xác thực."
+          - id: D
+            answer: "Lưu phiên bản API để không cần tài liệu hợp đồng"
+            explanation: "Sai vì DLQ dùng cho vận hành message lỗi, không thay thế công cụ quản lý phiên bản hay tài liệu hợp đồng API."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Chống chịu lỗi phân tán: Retry, Timeout, Circuit Breaker, Bulkhead"
+    questions:
+      - index: 0
+        question: "Khi retry lỗi tạm thời, backoff kèm jitter hữu ích vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi lại mọi request ngay lập tức sau mỗi lỗi phát sinh"
+            explanation: "Sai vì thử lại ngay lập tức không có khoảng nghỉ sẽ dội thêm tải lên hệ thống đang quá tải hoặc gặp sự cố."
+          - id: B
+            answer: "Giãn các lần thử và giảm các đợt thử lại đồng loạt"
+            explanation: "Đúng vì backoff tăng dần thời gian chờ giữa các lần retry, còn jitter thêm độ lệch ngẫu nhiên để tránh hiệu ứng thundering herd khi hàng loạt client cùng thử lại đúng một thời điểm."
+          - id: C
+            answer: "Cho phép retry không giới hạn dù deadline đã kết thúc"
+            explanation: "Sai vì retry luôn phải có giới hạn số lần hoặc tuân thủ deadline tổng của request để tránh treo tài nguyên vô hạn."
+          - id: D
+            answer: "Đảm bảo mọi lần thử đều chạy trên một backend cố định"
+            explanation: "Sai vì backoff và jitter điều chỉnh thời điểm thử lại, không ép định tuyến vào một instance backend cố định (thậm chí retry qua load balancer sang node khỏe khác thường tốt hơn)."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi dịch vụ A gọi tiếp B rồi C, nên quản lý timeout như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truyền phần deadline còn lại cho các lời gọi tiếp"
+            explanation: "Đúng vì truyền deadline budget còn lại từ A sang B rồi C bảo đảm các dịch vụ phía sau tự hủy công việc nếu thời gian tổng của yêu cầu ban đầu đã hết."
+          - id: B
+            answer: "Đặt timeout mới dài hơn cho từng lần gọi tiếp theo"
+            explanation: "Sai vì nếu dịch vụ sau có timeout dài hơn dịch vụ trước, A đã ngắt kết nối trả lỗi cho client trong khi B và C vẫn tiếp tục chạy gây lãng phí tài nguyên."
+          - id: C
+            answer: "Bỏ giới hạn timeout ở các lời gọi sau khi A xác thực"
+            explanation: "Sai vì bỏ timeout ở các chặng sau dễ dẫn tới treo thread/connection vô thời hạn khi hạ tầng mạng hoặc dịch vụ C chậm bất thường."
+          - id: D
+            answer: "Chỉ đặt timeout khi dữ liệu đã được ghi vào database"
+            explanation: "Sai vì timeout cần được áp dụng ngay từ lúc chờ kết nối và nhận phản hồi qua mạng chứ không đợi sau khi ghi DB xong."
+        correctAnswerId: A
+      - index: 2
+        question: "Circuit breaker giúp dịch vụ gọi hoạt động ra sao khi downstream lỗi liên tục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạm từ chối lời gọi rồi thử khôi phục khi phù hợp"
+            explanation: "Đúng vì khi tỷ lệ lỗi vượt ngưỡng, circuit breaker chuyển sang trạng thái Open để fail-fast (bảo vệ caller và cho downstream thời gian hồi phục), sau đó sang Half-Open để thăm dò trước khi đóng lại."
+          - id: B
+            answer: "Tăng số request gửi xuống để kiểm tra tốc độ phục hồi"
+            explanation: "Sai vì dồn thêm request khi downstream đang lỗi chỉ làm tình trạng quá tải trầm trọng hơn."
+          - id: C
+            answer: "Thay mọi request mới bằng cách ghi trực tiếp database"
+            explanation: "Sai vì circuit breaker ngắt mạch lời gọi lỗi (có thể kết hợp fallback), không phá vỡ ranh giới dịch vụ để ghi thẳng vào DB của downstream."
+          - id: D
+            answer: "Đảm bảo downstream không bao giờ trả lỗi trong tương lai"
+            explanation: "Sai vì circuit breaker bảo vệ caller ở phía gọi và giảm tải cho downstream, không thể loại bỏ hoàn toàn khả năng phát sinh lỗi bên trong downstream."
+        correctAnswerId: A
+      - index: 3
+        question: "Mục tiêu của bulkhead pattern khi tích hợp dịch vụ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép mọi tác vụ dùng chung một pool không giới hạn"
+            explanation: "Sai vì dùng chung một pool không giới hạn sẽ khiến một downstream bị chậm kéo sập toàn bộ các luồng xử lý khác của ứng dụng."
+          - id: B
+            answer: "Chuyển mọi xử lý đồng bộ sang một luồng duy nhất"
+            explanation: "Sai vì dồn tất cả vào một luồng duy nhất không cô lập lỗi mà còn làm nghẽn cổ chai toàn hệ thống."
+          - id: C
+            answer: "Cô lập tài nguyên để lỗi một nhóm không làm cạn toàn bộ"
+            explanation: "Đúng vì bulkhead chia tách thread pool, connection pool hoặc semaphore theo từng đích tích hợp/nhóm tác vụ, ngăn sự cố cục bộ lan thành sập dây chuyền."
+          - id: D
+            answer: "Đảm bảo các hệ thống luôn chia sẻ cùng transaction"
+            explanation: "Sai vì bulkhead tập trung vào cô lập tài nguyên thực thi, không liên quan đến việc gộp transaction giữa nhiều hệ thống."
+        correctAnswerId: C
+      - index: 4
+        question: "Backpressure hữu ích khi consumer chậm hơn producer vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng tốc độ phát message dù hàng đợi đã đầy bộ nhớ"
+            explanation: "Sai vì tiếp tục tăng tốc độ phát khi hàng đợi đầy sẽ dẫn đến tràn bộ nhớ (OOM) hoặc rớt gói dữ liệu."
+          - id: B
+            answer: "Bỏ xác nhận xử lý để tránh mọi lần gửi trùng message"
+            explanation: "Sai vì bỏ ack làm mất an toàn dữ liệu và không giải quyết tình trạng chênh lệch tốc độ giữa producer và consumer."
+          - id: C
+            answer: "Điều tiết tốc độ nhận và lượng dữ liệu chờ xử lý"
+            explanation: "Đúng vì backpressure cho phép bên nhận báo hiệu hoặc chủ động kéo theo khả năng xử lý (pull/limit in-flight), giữ bộ đệm ở mức an toàn thay vì bị quá tải."
+          - id: D
+            answer: "Gộp tất cả message chưa xử lý thành một phản hồi HTTP"
+            explanation: "Sai vì dồn mọi message tồn vào một HTTP response không điều tiết được luồng tải mà còn gây quá tải payload."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Idempotency, Outbox, Saga và Tính nhất quán dữ liệu"
+    questions:
+      - index: 0
+        question: "Idempotency key giúp xử lý retry của yêu cầu tạo giao dịch như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận biết yêu cầu lặp để tránh ghi tác dụng phụ"
+            explanation: "Đúng vì server lưu khóa idempotency gắn với kết quả xử lý lần đầu; khi client retry với cùng key, server phát hiện trùng và trả lại kết quả cũ thay vì tạo thêm giao dịch."
+          - id: B
+            answer: "Đổi mỗi lần retry thành giao dịch mới với ID ngẫu nhiên"
+            explanation: "Sai vì đổi key ở mỗi lần retry sẽ khiến server không thể nhận ra đây là cùng một yêu cầu và thực hiện giao dịch nhiều lần."
+          - id: C
+            answer: "Cho phép client bỏ kiểm tra trạng thái phản hồi từ server"
+            explanation: "Sai vì client vẫn cần đọc mã trạng thái và nội dung response để biết giao dịch thành công hay thất bại thực sự."
+          - id: D
+            answer: "Đảm bảo message được gửi theo đúng thứ tự trên mọi queue"
+            explanation: "Sai vì idempotency key chống xử lý lặp lại cùng một yêu cầu, không quy định thứ tự định tuyến trên các queue."
+        correctAnswerId: A
+      - index: 1
+        question: "Transactional outbox giải quyết nguy cơ nào khi phát sự kiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu đã commit nhưng event tương ứng chưa được ghi"
+            explanation: "Đúng vì bằng cách lưu bản ghi dữ liệu nghiệp vụ và bản ghi event vào bảng outbox trong cùng một local ACID transaction, tránh được tình huống commit DB xong nhưng mất sự kiện nếu app crash trước khi gửi sang broker."
+          - id: B
+            answer: "Message được consumer xử lý xong nhưng chưa ghi access log"
+            explanation: "Sai vì transactional outbox áp dụng ở phía producer khi ghi DB và phát sự kiện, không phải vấn đề ghi access log ở consumer."
+          - id: C
+            answer: "Client nhận phản hồi chậm do dịch vụ chưa bật nén payload"
+            explanation: "Sai vì nén payload là tối ưu băng thông mạng, không liên quan đến tính nguyên tử giữa lưu dữ liệu và phát event."
+          - id: D
+            answer: "API dùng sai phiên bản schema khi đọc dữ liệu từ cache"
+            explanation: "Sai vì lỗi lệch schema ở cache là vấn đề quản lý hợp đồng/cache invalidation, không phải mục tiêu của transactional outbox."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao cập nhật database rồi publish message bằng hai thao tác độc lập có rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Broker luôn thực hiện rollback toàn bộ dữ liệu trong database"
+            explanation: "Sai vì message broker không tham gia transaction của DB nên không tự rollback dữ liệu đã commit trong DB."
+          - id: B
+            answer: "Việc publish luôn diễn ra trước khi commit tại database"
+            explanation: "Sai vì ở đây thao tác ghi DB thực hiện trước rồi mới gọi publish sang broker, không phải publish trước."
+          - id: C
+            answer: "Hai thao tác độc lập mặc định nằm trong cùng transaction ACID"
+            explanation: "Sai vì database và message broker là hai tài nguyên độc lập nên mặc định không nằm chung một local transaction ACID."
+          - id: D
+            answer: "Lỗi thao tác sau có thể khiến trạng thái bị lệch"
+            explanation: "Đúng vì nếu cập nhật DB đã commit thành công nhưng thao tác publish bị lỗi mạng hoặc ứng dụng tắt ngang trước khi gửi, hệ thống khác sẽ không nhận được event dẫn tới sai lệch trạng thái (dual-write problem)."
+        correctAnswerId: D
+      - index: 3
+        question: "Eventual consistency mô tả trạng thái nào trong hệ thống phân tán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi bản sao phải giống nhau trước khi ghi nhận mỗi request"
+            explanation: "Sai vì buộc mọi bản sao đồng bộ hoàn toàn trước khi trả lời request là mô hình strong consistency."
+          - id: B
+            answer: "Mọi thành phần sẽ thấy dữ liệu mới ngay tại cùng thời điểm"
+            explanation: "Sai vì trong hệ thống phân tán bất đồng bộ, có độ trễ lan truyền nên các thành phần không thấy cập nhật mới tại cùng một tích tắc."
+          - id: C
+            answer: "Các bản sao có thể lệch tạm thời rồi hội tụ"
+            explanation: "Đúng vì theo tính nhất quán sau cùng (eventual consistency), sau khi ngừng cập nhật mới, các thay đổi sẽ lan truyền dần để mọi bản sao/dịch vụ hội tụ về cùng một trạng thái hợp lệ."
+          - id: D
+            answer: "Những dữ liệu đã sai ở một bản sao sẽ không bao giờ đồng bộ"
+            explanation: "Sai vì eventual consistency bảo đảm dữ liệu sẽ tự đồng bộ hội tụ sau một khoảng thời gian chứ không bị lệch vĩnh viễn."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi Saga thất bại giữa chuỗi tác vụ phân tán, cơ chế nào thường được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rollback một transaction ACID trên tất cả dịch vụ độc lập"
+            explanation: "Sai vì mỗi dịch vụ trong Saga đã commit local transaction riêng nên không thể dùng một lệnh rollback ACID chung cho toàn chuỗi."
+          - id: B
+            answer: "Chạy lại toàn bộ tác vụ mà không kiểm tra tác dụng phụ"
+            explanation: "Sai vì chạy mù quáng lại toàn bộ bước khi đã có bước thất bại nghiệp vụ sẽ gây trùng lặp tác dụng phụ ở các bước trước."
+          - id: C
+            answer: "Xóa mọi message khỏi broker rồi cập nhật toàn bộ database"
+            explanation: "Sai vì xóa message không hoàn tác được các thay đổi đã commit trước đó ở những dịch vụ tham gia Saga."
+          - id: D
+            answer: "Dùng thao tác bù trừ cho bước đã thành công"
+            explanation: "Đúng vì Saga xử lý lỗi bằng cách kích hoạt các compensating transaction (tác vụ bù trừ theo chiều ngược lại, ví dụ hoàn tiền/nhả tồn kho) cho các bước đã hoàn tất trước đó."
+        correctAnswerId: D
+      - index: 5
+        question: "Optimistic concurrency với version field giúp ngăn tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận trùng bản ghi do broker gửi lại một message cũ"
+            explanation: "Sai vì lọc message trùng thường dùng bảng lưu message ID đã xử lý hoặc idempotency key hơn là chỉ dựa vào version field cập nhật."
+          - id: B
+            answer: "Tránh ghi đè khi cập nhật theo phiên bản cũ"
+            explanation: "Đúng vì câu lệnh cập nhật chỉ thành công khi `version` hiện tại trong DB khớp với `version` lúc đọc (`WHERE version = ?`), qua đó chặn lost update khi hai bên sửa đồng thời."
+          - id: C
+            answer: "Mất kết nối mạng khi dịch vụ gọi vượt qua thời gian chờ"
+            explanation: "Sai vì version field kiểm soát xung đột dữ liệu đồng thời, không ngăn được lỗi đứt kết nối mạng hay timeout."
+          - id: D
+            answer: "Không thể đọc response khi schema JSON có trường tùy chọn"
+            explanation: "Sai vì trường tùy chọn trong JSON liên quan đến tính tương thích schema lúc deserialize, không liên quan đến optimistic locking."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong đồng bộ dữ liệu nhiều hệ thống, reconciliation thường nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động bỏ qua mọi bản ghi không có cùng thời điểm cập nhật"
+            explanation: "Sai vì reconciliation không bỏ qua bản ghi lệch thời điểm mà đối soát để tìm và sửa chênh lệch dữ liệu."
+          - id: B
+            answer: "Phát hiện sai lệch và đồng bộ lại bản ghi"
+            explanation: "Đúng vì đối soát định kỳ (reconciliation) so sánh dữ liệu giữa các hệ thống (ví dụ đơn hàng và thanh toán) nhằm phát hiện bản ghi thiếu/lệch do lỗi tích hợp và đồng bộ bổ sung."
+          - id: C
+            answer: "Buộc mọi hệ thống dùng chung một cơ sở dữ liệu trung tâm"
+            explanation: "Sai vì reconciliation là lớp kiểm tra bù cho các hệ thống phân tán có lưu trữ riêng, không phải hợp nhất thành một database dùng chung."
+          - id: D
+            answer: "Đổi giao tiếp bất đồng bộ thành gọi API đồng bộ liên tục"
+            explanation: "Sai vì reconciliation thường chạy theo lô/lịch nền để đối soát dữ liệu chứ không thay đổi mô hình giao tiếp thành gọi đồng bộ liên tục."
+        correctAnswerId: B
+  - groupID: 7
+    groupName: "Bảo mật tích hợp và Kiểm thử hợp đồng, phục hồi"
+    questions:
+      - index: 0
+        question: "Khi gọi API giữa các dịch vụ, TLS chủ yếu bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh quyền nghiệp vụ của người dùng trên từng đơn hàng"
+            explanation: "Sai vì phân quyền nghiệp vụ ở tầng ứng dụng (như kiểm tra chủ sở hữu đơn hàng) thuộc trách nhiệm của lớp authorization chứ không phải TLS."
+          - id: B
+            answer: "Đảm bảo mọi lệnh cập nhật đều có thể chạy lại an toàn"
+            explanation: "Sai vì khả năng chạy lại an toàn (idempotency) là thiết kế ở tầng API/nghiệp vụ, không phải chức năng của giao thức truyền tải TLS."
+          - id: C
+            answer: "Mã hóa truyền dẫn và xác minh danh tính server"
+            explanation: "Đúng vì TLS mã hóa dữ liệu trên đường truyền chống nghe lén/sửa đổi và dùng chứng chỉ số để xác thực danh tính server (hoặc cả hai chiều với mTLS)."
+          - id: D
+            answer: "Bảo đảm mọi message ở broker có thứ tự xử lý toàn cục"
+            explanation: "Sai vì TLS bảo mật kênh truyền mạng, không liên quan đến thứ tự phân vùng hay xử lý message trong broker."
+        correctAnswerId: C
+      - index: 1
+        question: "Cặp khái niệm xác thực và phân quyền trong tích hợp được hiểu đúng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác thực định danh; phân quyền kiểm tra hành động"
+            explanation: "Đúng vì xác thực (authentication) trả lời câu hỏi 'bên gọi là ai', còn phân quyền (authorization) quyết định danh tính đó được phép thực hiện thao tác nào trên tài nguyên nào."
+          - id: B
+            answer: "Xác thực quyết định quyền thao tác, phân quyền đối chiếu mật khẩu"
+            explanation: "Sai vì phát biểu này đảo ngược hoàn toàn chức năng của xác thực (kiểm tra danh tính/credential) và phân quyền (kiểm tra quyền thao tác)."
+          - id: C
+            answer: "Xác thực kiểm tra schema, phân quyền cấp phát ID cho message"
+            explanation: "Sai vì kiểm tra schema hay cấp phát message ID thuộc về hợp đồng dữ liệu và vận chuyển thông điệp, không phải bảo mật xác thực/phân quyền."
+          - id: D
+            answer: "Xác thực kiểm tra timeout, phân quyền chọn partition cho event"
+            explanation: "Sai vì timeout và partition thuộc kỹ thuật chống chịu lỗi và phân vùng dữ liệu, không phải định nghĩa của xác thực và phân quyền."
+        correctAnswerId: A
+      - index: 2
+        question: "Theo nguyên tắc least privilege, quyền của tài khoản tích hợp nên cấp thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền quản trị để tránh lỗi thiếu quyền khi retry"
+            explanation: "Sai vì cấp quyền quản trị (admin) quá mức cho tài khoản tích hợp làm mở rộng nghiêm trọng phạm vi thiệt hại nếu token hoặc khóa bị lộ."
+          - id: B
+            answer: "Cho mọi dịch vụ sử dụng một tài khoản dùng chung"
+            explanation: "Sai vì dùng chung một tài khoản làm mất khả năng kiểm soát quyền riêng, khó thu hồi cục bộ và không truy vết được dịch vụ nào đã gọi."
+          - id: C
+            answer: "Cấp quyền tối thiểu cho từng nhiệm vụ tích hợp"
+            explanation: "Đúng vì nguyên tắc đặc quyền tối thiểu (least privilege) chỉ cấp đúng các scope/quyền đọc-ghi cần thiết cho từng dịch vụ thực hiện nhiệm vụ của nó."
+          - id: D
+            answer: "Cấp quyền đọc ghi toàn bộ dữ liệu cho các worker"
+            explanation: "Sai vì cấp quyền toàn bộ dữ liệu vi phạm trực tiếp nguyên tắc giới hạn đặc quyền tối thiểu."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong contract testing giữa hai dịch vụ, điều gì cần được xác nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ hạ tầng sản xuất chịu được tải cao điểm trong một test"
+            explanation: "Sai vì khả năng chịu tải cao điểm của hạ tầng sản xuất là mục tiêu của performance/load testing, không phải contract testing."
+          - id: B
+            answer: "Provider đáp ứng request và response consumer mong đợi"
+            explanation: "Đúng vì contract testing đối chiếu trực tiếp định dạng request, mã trạng thái, header và cấu trúc response mà provider trả về có khớp kỳ vọng của consumer hay không."
+          - id: C
+            answer: "Database luôn đạt tính nhất quán tức thì ở mọi khu vực"
+            explanation: "Sai vì mô hình nhất quán dữ liệu giữa các vùng địa lý thuộc thiết kế lưu trữ phân tán, không phải đối tượng xác nhận của contract testing."
+          - id: D
+            answer: "Mọi message có thể truy cập dù consumer thiếu quyền đọc"
+            explanation: "Sai vì hợp đồng tích hợp vẫn phải tôn trọng các yêu cầu bảo mật và phân quyền hợp lệ chứ không bỏ qua kiểm tra quyền."
+        correctAnswerId: B
+      - index: 4
+        question: "Một integration test muốn xác minh khả năng phục hồi sau lỗi broker nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ so sánh tên class Java với tên schema trong tài liệu"
+            explanation: "Sai vì đối chiếu tên class với tài liệu là kiểm tra tĩnh bề mặt, hoàn toàn không mô phỏng hay kiểm chứng được hành vi phục hồi khi broker gặp sự cố."
+          - id: B
+            answer: "Chỉ chạy thử serialization mà không khởi động dịch vụ"
+            explanation: "Sai vì test serialization đơn thuần không kiểm tra được kết nối mạng, retry, kết nối lại broker hay bảo toàn dữ liệu."
+          - id: C
+            answer: "Chủ động gây gián đoạn rồi kiểm tra retry và dữ liệu"
+            explanation: "Đúng vì để xác minh khả năng phục hồi (resilience), integration test cần mô phỏng sự cố broker (dừng/ngắt kết nối tạm thời rồi bật lại) và kiểm chứng cơ chế retry/outbox không làm mất hay sai lệch dữ liệu."
+          - id: D
+            answer: "Chỉ xác minh một request thành công khi hạ tầng bình thường"
+            explanation: "Sai vì chỉ kiểm thử kịch bản thuận lợi (happy path) không chứng minh được hệ thống biết tự phục hồi khi broker bị gián đoạn."
+        correctAnswerId: C

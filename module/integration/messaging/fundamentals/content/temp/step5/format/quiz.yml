@@ -1,0 +1,877 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc messaging, vai trò và mô hình kênh truyền"
+    questions:
+      - index: 0
+        question: "Điểm khác biệt quan trọng của messaging bất đồng bộ với gọi API đồng bộ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Producer luôn chờ consumer xử lý xong nghiệp vụ"
+            explanation: "Sai vì hành vi chờ bên nhận xử lý xong rồi mới tiếp tục là đặc trưng của gọi API/RPC đồng bộ, không phải messaging bất đồng bộ."
+          - id: "B"
+            answer: "Consumer luôn trả kết quả qua kết nối HTTP ban đầu"
+            explanation: "Sai vì trong messaging bất đồng bộ qua broker, producer và consumer giao tiếp gián tiếp qua kênh trung gian chứ không giữ một kết nối HTTP đồng bộ chung."
+          - id: "C"
+            answer: "Producer có thể tiếp tục khi đã bàn giao message"
+            explanation: "Đúng vì messaging bất đồng bộ tách rời thời điểm gửi và xử lý (temporal decoupling): producer chỉ cần bàn giao thông điệp cho broker rồi tiếp tục luồng công việc mà không phải chặn chờ consumer."
+          - id: "D"
+            answer: "Consumer phải dùng cùng runtime với producer đang gửi"
+            explanation: "Sai vì messaging qua chuẩn thông điệp trung gian cho phép producer và consumer triển khai trên các ngôn ngữ và runtime hoàn toàn độc lập."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vai trò cơ bản của producer trong kiến trúc message broker là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận thông điệp từ hàng đợi để thực thi công việc"
+            explanation: "Sai vì việc kéo hoặc nhận thông điệp từ hàng đợi để xử lý là vai trò của consumer."
+          - id: "B"
+            answer: "Tạo và gửi thông điệp tới kênh được cấu hình"
+            explanation: "Đúng vì producer là bên khởi tạo thông điệp (cùng metadata và payload theo hợp đồng) rồi xuất bản tới topic, exchange hoặc queue đích trên broker."
+          - id: "C"
+            answer: "Giữ trạng thái transaction cho toàn bộ consumer"
+            explanation: "Sai vì trong kiến trúc bất đồng bộ các dịch vụ độc lập về giao dịch; producer không giữ hay quản lý transaction thay cho consumer."
+          - id: "D"
+            answer: "Phân phối thông điệp từ broker đến các subscription"
+            explanation: "Sai vì định tuyến và đẩy hoặc cấp phát thông điệp tới từng subscription là trách nhiệm của message broker."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một message broker thường đảm nhận nhiệm vụ nào trong tích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Triển khai toàn bộ logic nghiệp vụ của producer"
+            explanation: "Sai vì broker là hạ tầng trung chuyển thông điệp, không nên chứa logic miền nghiệp vụ của dịch vụ producer."
+          - id: "B"
+            answer: "Đảm bảo dữ liệu ở mọi dịch vụ luôn nhất quán tức thì"
+            explanation: "Sai vì giao tiếp bất đồng bộ qua broker thường tạo ra mô hình nhất quán cuối (eventual consistency), không bảo đảm nhất quán tức thì ở mọi dịch vụ."
+          - id: "C"
+            answer: "Tạo lớp API đồng bộ cho từng consumer riêng lẻ"
+            explanation: "Sai vì broker hoạt động theo mô hình hàng đợi hoặc luồng sự kiện bất đồng bộ chứ không dựng API đồng bộ thay cho dịch vụ."
+          - id: "D"
+            answer: "Nhận, lưu và định tuyến message theo cấu hình"
+            explanation: "Đúng vì vai trò cốt lõi của message broker là tiếp nhận thông điệp từ producer, đệm/lưu trữ tạm hoặc bền vững và định tuyến đến đúng kênh/consumer theo quy tắc đã cấu hình."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Consumer trong một hệ thống messaging thường thực hiện thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định nghĩa đường mạng cho tất cả producer đang gửi"
+            explanation: "Sai vì consumer chỉ kết nối tới kênh trên broker để nhận thông điệp, không quản lý định tuyến mạng của các producer."
+          - id: "B"
+            answer: "Quyết định mọi thay đổi schema của các hệ thống"
+            explanation: "Sai vì hợp đồng schema được quản trị chung giữa producer và consumer (thường qua schema registry hoặc quy trình hợp đồng), không do một consumer tự áp đặt lên toàn hệ thống."
+          - id: "C"
+            answer: "Nhận thông điệp và xử lý theo hợp đồng nghiệp vụ"
+            explanation: "Đúng vì consumer đăng ký vào queue hoặc subscription, giải mã payload theo schema đã thỏa thuận, thực thi logic nghiệp vụ tương ứng và xác nhận (ack) với broker."
+          - id: "D"
+            answer: "Mở transaction DB chung cho mọi dịch vụ tích hợp"
+            explanation: "Sai vì mỗi dịch vụ sở hữu cơ sở dữ liệu riêng và thực thi giao dịch cục bộ thay vì dùng một DB transaction phân tán chung."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một command message khác event message chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Command yêu cầu hành động, event báo điều đã xảy ra"
+            explanation: "Đúng vì command mang ý định chỉ đạo một bên đích thực hiện một thao tác cụ thể (như `ReserveInventory`), còn event thông báo một sự việc đã hoàn tất trong quá khứ (như `InventoryReserved`) để các bên quan tâm tự phản ứng."
+          - id: "B"
+            answer: "Command báo trạng thái, event yêu cầu thực thi hành động"
+            explanation: "Sai vì định nghĩa hai khái niệm đã bị đảo ngược: chính event mới báo sự việc đã xảy ra, còn command mới yêu cầu hành động."
+          - id: "C"
+            answer: "Command dành cho broker, event chỉ dùng với HTTP API"
+            explanation: "Sai vì cả command message và event message đều có thể được truyền qua message broker tùy theo mẫu tích hợp point-to-point hay pub-sub."
+          - id: "D"
+            answer: "Command luôn phát cho nhiều bên, event chỉ cho một bên"
+            explanation: "Sai vì command thường gửi tới một người xử lý xác định (point-to-point), trong khi event thường được phát rộng (publish-subscribe) cho nhiều subscriber."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Mô hình competing consumers phù hợp với tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi worker cùng xử lý từng message cho các mục đích khác"
+            explanation: "Sai vì tình huống nhiều dịch vụ độc lập cùng nhận bản sao của một message cho mục đích khác nhau thuộc mô hình publish-subscribe (fan-out)."
+          - id: "B"
+            answer: "Mỗi message phải được xử lý nối tiếp bởi toàn bộ worker"
+            explanation: "Sai vì trong competing consumers, mỗi message chỉ giao cho một worker trong nhóm xử lý nhằm tăng thông lượng, không chạy qua tất cả worker."
+          - id: "C"
+            answer: "Mỗi worker phải duy trì một bản sao đầy đủ của topic"
+            explanation: "Sai vì mục tiêu của competing consumers là chia tải công việc, không phải để mỗi worker nhận toàn bộ bản sao thông điệp."
+          - id: "D"
+            answer: "Nhiều worker chia nhau xử lý tác vụ trong hàng đợi"
+            explanation: "Đúng vì mô hình competing consumers (hoặc consumer group chia partition) cho phép nhiều worker cùng đọc từ một hàng đợi/tập phân vùng để chia nhỏ tải và xử lý song song theo chiều ngang."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi nhiều ứng dụng độc lập cần nhận một sự kiện, mô hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một queue chung để các ứng dụng cạnh tranh đọc"
+            explanation: "Sai vì nếu các ứng dụng đọc chung một queue theo kiểu cạnh tranh thì mỗi thông điệp chỉ đi tới một ứng dụng, các ứng dụng còn lại sẽ bỏ lỡ sự kiện."
+          - id: "B"
+            answer: "Một consumer nhận rồi ghi đè message sau khi đọc"
+            explanation: "Sai vì một consumer xử lý và xóa/ghi đè sẽ không phân phối được sự kiện độc lập tới nhiều ứng dụng khác nhau."
+          - id: "C"
+            answer: "Một RPC đồng bộ buộc mọi bên hoàn tất trước khi trả"
+            explanation: "Sai vì gọi RPC đồng bộ lần lượt gây ghép nối chặt, tăng độ trễ và dễ lỗi dây chuyền khi một bên không sẵn sàng."
+          - id: "D"
+            answer: "Publish-subscribe với các subscription nhận bản riêng"
+            explanation: "Đúng vì trong mô hình publish-subscribe, producer phát sự kiện một lần lên topic/exchange và mỗi ứng dụng đăng ký qua một subscription (hoặc consumer group) riêng để nhận bản sao độc lập."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khái niệm topic trong messaging thường thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trường đánh dấu message đã commit vào database"
+            explanation: "Sai vì trạng thái commit DB không phải khái niệm kênh truyền topic trong hệ thống messaging."
+          - id: "B"
+            answer: "Kênh phân loại thông điệp cho các bên đăng ký"
+            explanation: "Đúng vì topic là kênh định danh logic đại diện cho một luồng thông điệp hoặc loại sự kiện, nơi producer gửi vào và các subscriber đăng ký nhận theo chủ đề."
+          - id: "C"
+            answer: "Cơ chế xác thực client khi mở kết nối với broker"
+            explanation: "Sai vì xác thực kết nối được xử lý bằng chứng chỉ, token hoặc SASL/username-password chứ không phải bởi topic."
+          - id: "D"
+            answer: "Một phiên bản riêng của schema cho từng producer"
+            explanation: "Sai vì topic có thể chứa thông điệp từ một hoặc nhiều producer theo hợp đồng schema, chứ bản thân topic không phải một phiên bản schema."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Metadata trong message envelope hữu ích cho mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế toàn bộ dữ liệu nghiệp vụ trong payload"
+            explanation: "Sai vì dữ liệu chi tiết nghiệp vụ nằm trong payload; metadata ở header/envelope chỉ bổ sung ngữ cảnh vận chuyển và định danh."
+          - id: "B"
+            answer: "Mang message ID, loại nội dung và thông tin theo dấu"
+            explanation: "Đúng vì tách metadata (như `messageId`, `correlationId`, `traceparent`, `contentType`, `schemaVersion`, `timestamp`) ra phần envelope giúp broker và hạ tầng quan sát định tuyến, chống trùng và truy vết mà không cần giải mã toàn bộ payload."
+          - id: "C"
+            answer: "Bắt consumer sử dụng chung cấu trúc bảng nội bộ"
+            explanation: "Sai vì message envelope chuẩn hóa phần vỏ thông điệp trên đường truyền, không ép buộc cấu trúc lưu trữ DB nội bộ của consumer."
+          - id: "D"
+            answer: "Buộc broker tự xác minh nghiệp vụ của mọi trường"
+            explanation: "Sai vì broker thông thường không hiểu hay kiểm tra logic nghiệp vụ bên trong payload ứng dụng."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Với message xử lý một đơn hàng, chọn message key ổn định theo orderId thường giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân phối mọi sự kiện của đơn hàng đến các partition khác"
+            explanation: "Sai vì dùng khóa cố định theo `orderId` nhằm gom các thông điệp cùng đơn về một partition, ngược lại với việc rải sang nhiều partition khác nhau."
+          - id: "B"
+            answer: "Bắt mọi consumer hoàn tất giao dịch cùng thời điểm"
+            explanation: "Sai vì partition key chỉ quyết định cách phân vùng và thứ tự tương đối, không đồng bộ hóa thời điểm kết thúc giao dịch giữa các consumer."
+          - id: "C"
+            answer: "Đưa message cùng đơn vào tuyến hoặc partition nhất quán"
+            explanation: "Đúng vì hàm băm dựa trên key `orderId` định tuyến mọi sự kiện thuộc cùng đơn hàng vào cùng một partition, qua đó bảo toàn thứ tự xử lý tuần tự cho từng đơn hàng."
+          - id: "D"
+            answer: "Đảm bảo mọi đơn hàng đều nhận số lần xử lý bằng nhau"
+            explanation: "Sai vì số sự kiện phát sinh tùy thuộc vòng đời từng đơn hàng chứ không được chia đều bởi message key."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Thứ tự, phân vùng, lưu trữ log và bảo đảm giao nhận"
+    questions:
+      - index: 0
+        question: "Ở broker dùng partition, thứ tự message thường được bảo đảm trong phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự tổng thể giữa mọi partition của cùng topic"
+            explanation: "Sai vì các partition khác nhau được ghi và tiêu thụ độc lập nên không có bảo đảm thứ tự toàn cục (global ordering) xuyên suốt mọi partition."
+          - id: "B"
+            answer: "Thứ tự hoàn thành xử lý của các worker song song"
+            explanation: "Sai vì nếu các worker xử lý song song hoặc bất đồng bộ thì thời điểm hoàn tất có thể đảo lộn ngay cả khi đọc theo thứ tự."
+          - id: "C"
+            answer: "Thứ tự giao dịch giữa mọi service cùng sử dụng broker"
+            explanation: "Sai vì thứ tự thông điệp chỉ được duy trì cục bộ theo từng partition chứ không sắp xếp toàn bộ giao dịch liên dịch vụ."
+          - id: "D"
+            answer: "Thứ tự ghi message trong từng partition riêng lẻ"
+            explanation: "Đúng vì trong kiến trúc log phân vùng (như Kafka), các bản ghi được nối đuôi tuần tự theo offset bên trong từng partition nên thứ tự chỉ được bảo đảm trong phạm vi một partition."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao tăng số consumer có thể không tăng throughput khi số partition đã cố định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Broker buộc mọi consumer xử lý một message duy nhất"
+            explanation: "Sai vì một consumer vẫn đọc liên tục nhiều thông điệp từ các partition được gán cho nó."
+          - id: "B"
+            answer: "Số partition giới hạn số consumer chủ động trong nhóm"
+            explanation: "Đúng vì trong mô hình consumer group chuẩn, mỗi partition tại một thời điểm chỉ gán cho tối đa một consumer trong nhóm; khi số consumer vượt quá số partition, các consumer dư ra sẽ ở trạng thái nhàn rỗi (idle)."
+          - id: "C"
+            answer: "Schema registry chỉ cho phép một consumer trong hệ thống"
+            explanation: "Sai vì Schema Registry không giới hạn số lượng consumer kết nối hay xử lý song song."
+          - id: "D"
+            answer: "Mọi partition luôn phải do cùng một consumer xử lý"
+            explanation: "Sai vì các partition của cùng một topic được chia cho các consumer khác nhau trong nhóm để xử lý song song."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong broker kiểu log, consumer offset thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định danh khóa bí mật để xác thực với broker"
+            explanation: "Sai vì thông tin xác thực là credential hoặc token, không phải offset của bản ghi."
+          - id: "B"
+            answer: "Số lượng bản sao dữ liệu được ghi ra nhiều vùng"
+            explanation: "Sai vì số lượng bản sao dữ liệu thuộc cấu hình replication factor của broker."
+          - id: "C"
+            answer: "Giới hạn kích thước của từng trường trong payload"
+            explanation: "Sai vì offset là chỉ số vị trí tuần tự trên log, không liên quan đến kích thước trường payload."
+          - id: "D"
+            answer: "Vị trí đọc hoặc tiến độ xử lý trong một partition"
+            explanation: "Đúng vì mỗi bản ghi trong partition có một số offset tăng dần duy nhất; consumer commit offset để đánh dấu vị trí đã xử lý xong và biết điểm tiếp tục đọc khi khởi động lại."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với broker dạng log có retention, message đã đọc thường được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bị xóa ngay khi một consumer nhận thành công"
+            explanation: "Sai vì hành vi xóa ngay sau khi ack là đặc trưng của mô hình traditional queue, không phải append-only log broker có retention."
+          - id: "B"
+            answer: "Chuyển thẳng sang dead-letter queue sau khi đọc"
+            explanation: "Sai vì dead-letter queue chỉ dành cho thông điệp xử lý lỗi vượt ngưỡng, không phải nơi chứa thông điệp đã đọc thành công."
+          - id: "C"
+            answer: "Được gửi lại cho producer để xác nhận xóa"
+            explanation: "Sai vì producer không tham gia vòng đời xóa từng thông điệp sau khi consumer đã đọc."
+          - id: "D"
+            answer: "Vẫn giữ theo chính sách lưu trữ đã cấu hình"
+            explanation: "Đúng vì trong broker dạng log, việc đọc của consumer không xóa thông điệp; dữ liệu được giữ lại theo chính sách retention (thời gian hoặc dung lượng) để nhiều consumer group đọc độc lập hoặc replay lại khi cần."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Producer nhận publish confirmation từ broker thường có thể kết luận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Broker đã tiếp nhận theo cơ chế xác nhận đã cấu hình"
+            explanation: "Đúng vì publish confirmation (publisher ack) chỉ khẳng định broker (và các bản sao nếu cấu hình acks=all) đã nhận và ghi nhận thông điệp theo cam kết độ bền đã chọn."
+          - id: "B"
+            answer: "Consumer đã ghi thành công dữ liệu vào database"
+            explanation: "Sai vì trong mô hình bất đồng bộ, producer nhận xác nhận từ broker trước khi consumer đọc và thực hiện ghi database."
+          - id: "C"
+            answer: "Mọi subscriber đã hoàn tất việc xử lý message"
+            explanation: "Sai vì thời điểm hoàn tất của các subscriber hoàn toàn tách rời khỏi bước publish lên broker."
+          - id: "D"
+            answer: "Mọi hệ thống liên quan đã đạt nhất quán tức thì"
+            explanation: "Sai vì sự đồng bộ dữ liệu sang các dịch vụ tiêu thụ vẫn diễn ra sau đó theo cơ chế nhất quán cuối."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Nếu yêu cầu phải khôi phục message sau sự cố broker, cần chú ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng tốc độ xử lý của các consumer đang hoạt động"
+            explanation: "Sai vì tăng tốc độ consumer không bảo vệ được các thông điệp đang nằm trong bộ nhớ tạm của broker nếu nút broker sập bất ngờ."
+          - id: "B"
+            answer: "Cấu hình lưu bền vững và mức xác nhận phù hợp"
+            explanation: "Đúng vì để tránh mất dữ liệu khi broker gặp sự cố, cần bật lưu trữ bền vững trên đĩa/nhân bản đa node (replication) kết hợp cấu hình publisher confirm/acks phù hợp (như chờ quorum hoặc in-sync replicas)."
+          - id: "C"
+            answer: "Gắn thêm correlation ID cho mỗi message được gửi"
+            explanation: "Sai vì correlation ID chỉ phục vụ truy vết quan sát luồng xử lý chứ không giúp lưu trữ hay khôi phục thông điệp trên broker."
+          - id: "D"
+            answer: "Giảm kích thước payload xuống tối thiểu trước khi publish"
+            explanation: "Sai vì payload nhỏ vẫn bị mất nếu broker chỉ lưu trên RAM hoặc chưa đồng bộ bản sao khi sự cố xảy ra."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi dùng manual acknowledgment, thời điểm ack phù hợp nhất thường là khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngay trước khi consumer bắt đầu mọi xử lý nghiệp vụ"
+            explanation: "Sai vì ack trước khi xử lý tương đương at-most-once: nếu consumer crash giữa chừng thì thông điệp đã bị đánh dấu xong và sẽ mất."
+          - id: "B"
+            answer: "Sau khi xử lý thành công các tác dụng phụ cần thiết"
+            explanation: "Đúng vì chỉ gửi ack/commit offset sau khi đã hoàn tất an toàn các thao tác lưu trữ và tác dụng phụ cần thiết mới bảo đảm không bị mất thông điệp (at-least-once) khi consumer gặp sự cố giữa chừng."
+          - id: "C"
+            answer: "Ngay khi broker gửi message dù consumer chưa nhận"
+            explanation: "Sai vì điều đó khiến broker coi như đã xong ngay cả khi thông điệp bị rơi trên đường truyền hoặc consumer chưa kịp thực thi."
+          - id: "D"
+            answer: "Khi producer kết thúc việc tạo message mới"
+            explanation: "Sai vì manual ack là tín hiệu từ phía consumer báo cho broker sau khi tiêu thụ, không phải từ producer."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Consumer ghi DB xong nhưng chết trước khi ack; hệ quả nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Broker bảo đảm chỉ có một lần ghi database cuối cùng"
+            explanation: "Sai vì broker không nhìn thấy giao dịch DB cục bộ đã commit của consumer nên không thể ngăn việc phát lại."
+          - id: "B"
+            answer: "Producer tự hủy mọi giao dịch đã ghi trước khi crash"
+            explanation: "Sai vì producer đã kết thúc việc gửi từ trước và không can thiệp vào dữ liệu DB đã commit của consumer."
+          - id: "C"
+            answer: "Bản ghi DB tự rollback khi consumer mất kết nối broker"
+            explanation: "Sai vì một khi DB transaction đã commit thì việc mất kết nối tới broker sau đó không làm rollback dữ liệu đã ghi."
+          - id: "D"
+            answer: "Broker phát lại và consumer xử lý trùng tác dụng phụ"
+            explanation: "Đúng vì do broker chưa nhận được ack/commit offset nên nó coi thông điệp chưa hoàn tất và giao lại cho consumer khác (hoặc khi khởi động lại), dẫn tới nguy cơ xử lý lặp nếu consumer không idempotent."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Bảo đảm giao nhận at-least-once thường đòi hỏi consumer chuẩn bị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message có thể đến lại và cần xử lý trùng an toàn"
+            explanation: "Đúng vì cam kết at-least-once bảo đảm không mất thông điệp nhưng chấp nhận giao trùng khi có lỗi mạng, timeout ack hoặc rebalance, nên consumer phải xử lý trùng an toàn (idempotent/deduplication)."
+          - id: "B"
+            answer: "Mỗi message chắc chắn đến đúng một lần duy nhất"
+            explanation: "Sai vì bảo đảm không bao giờ lặp là mục tiêu của cơ chế khác, không phải đặc tính của at-least-once."
+          - id: "C"
+            answer: "Broker không thể lưu lại message sau khi consumer đọc"
+            explanation: "Sai vì broker phải giữ thông điệp cho đến khi nhận được xác nhận hoặc theo chính sách retention để có thể giao lại khi cần."
+          - id: "D"
+            answer: "Mọi message được xử lý theo thứ tự toàn hệ thống"
+            explanation: "Sai vì mức bảo đảm giao nhận at-least-once nói về số lần giao thành công, không đồng nghĩa với thứ tự toàn cục."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Đánh đổi chính của at-most-once khi xảy ra lỗi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể nhân bản tác dụng phụ do phát lại vô hạn"
+            explanation: "Sai vì phát lại gây trùng lặp tác dụng phụ là đánh đổi của at-least-once, không phải at-most-once."
+          - id: "B"
+            answer: "Đảm bảo mọi message được xử lý đúng một lần ở DB"
+            explanation: "Sai vì at-most-once có thể đánh mất thông điệp nên không bảo đảm xử lý đủ một lần ở DB."
+          - id: "C"
+            answer: "Có thể mất message vì không phát lại sau khi giao"
+            explanation: "Đúng vì với at-most-once (ví dụ gửi không chờ confirm hoặc ack ngay khi nhận trước lúc xử lý), thông điệp không bị lặp nhưng sẽ bị mất vĩnh viễn nếu lỗi xảy ra trên đường truyền hoặc lúc xử lý."
+          - id: "D"
+            answer: "Đảm bảo message không bị mất trong mọi sự cố mạng"
+            explanation: "Sai vì bảo đảm không mất thông điệp đòi hỏi thử lại và xác nhận sau khi lưu bền vững, trái ngược với at-most-once."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Vì sao exactly-once của một broker không tự đảm bảo exactly-once cho DB ngoài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DB mặc định luôn tham gia transaction cùng broker"
+            explanation: "Sai vì broker và cơ sở dữ liệu ngoài là hai hệ thống tách biệt và thường không nằm trong cùng một giao dịch nguyên tử mặc định."
+          - id: "B"
+            answer: "Consumer chỉ cần bỏ mọi khóa chống trùng nghiệp vụ"
+            explanation: "Sai vì bỏ khóa chống trùng sẽ làm DB ngoài bị ghi lặp ngay khi consumer crash giữa bước commit DB và bước commit offset."
+          - id: "C"
+            answer: "Broker luôn điều khiển được rollback của mọi ứng dụng"
+            explanation: "Sai vì broker không thể ra lệnh rollback một giao dịch đã commit trong cơ sở dữ liệu riêng của consumer."
+          - id: "D"
+            answer: "Giao dịch với DB có thể nằm ngoài phạm vi broker"
+            explanation: "Đúng vì cơ chế exactly-once của broker (như read-process-write nội bộ trong cùng hệ sinh thái broker) không bao trùm giao dịch ghi ra DB ngoài, nên lỗi giữa lúc ghi DB và cập nhật offset vẫn có thể gây lặp hoặc lệch."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Một idempotent consumer cần duy trì đặc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận lại message thì luôn tạo giao dịch mới"
+            explanation: "Sai vì tạo giao dịch mới mỗi lần nhận lại sẽ gây nhân đôi tác dụng phụ (như trừ tiền hoặc tạo đơn trùng)."
+          - id: "B"
+            answer: "Xử lý lại cùng message không lặp tác dụng phụ"
+            explanation: "Đúng vì tính idempotent của consumer bảo đảm rằng dù cùng một thông điệp được giao và chạy lại nhiều lần, trạng thái dữ liệu và tác dụng phụ cuối cùng vẫn giống như chỉ xử lý đúng một lần."
+          - id: "C"
+            answer: "Ghi dữ liệu rồi luôn bỏ qua trạng thái xử lý"
+            explanation: "Sai vì muốn chống trùng tin cậy thì hệ thống thường cần ghi nhận trạng thái/ID đã xử lý hoặc dùng điều kiện trạng thái nguyên tử."
+          - id: "D"
+            answer: "Tăng số thread để mọi message được xử lý song song"
+            explanation: "Sai vì tăng song song hóa giúp tăng thông lượng nhưng không tự tạo ra tính idempotent cho thao tác xử lý."
+        correctAnswerId: "B"
+      - index: 12
+        question: "Khi chống trùng bằng message ID, cách làm nào đáng tin cậy hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu ID đã xử lý cùng thay đổi nghiệp vụ trong một transaction"
+            explanation: "Đúng vì ghi bản ghi dữ liệu nghiệp vụ và bảng/cột khóa duy nhất chứa `messageId` trong cùng một ACID transaction bảo đảm tính nguyên tử: hoặc cả hai cùng lưu thành công, hoặc khi thông điệp đến lại sẽ bị phát hiện trùng ngay lập tức."
+          - id: "B"
+            answer: "Lưu ID chỉ trong bộ nhớ của process đang chạy"
+            explanation: "Sai vì dữ liệu trong RAM sẽ mất khi dịch vụ khởi động lại và không chia sẻ được giữa nhiều instance consumer chạy song song."
+          - id: "C"
+            answer: "Dựa vào timestamp của log để phân biệt lần gửi"
+            explanation: "Sai vì timestamp không phải định danh duy nhất cho một thông điệp và dễ lệch giữa các lần phát lại."
+          - id: "D"
+            answer: "Tăng thời gian retry để giảm số message trùng"
+            explanation: "Sai vì tăng khoảng chờ retry chỉ giãn thời gian thử lại chứ không ngăn được trường hợp thông điệp bị giao trùng."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Hợp đồng payload, tương thích, xử lý lỗi và kiểm soát tải"
+    questions:
+      - index: 0
+        question: "Correlation ID trong luồng messaging nhiều service thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo schema cũ luôn giải mã được schema mới"
+            explanation: "Sai vì khả năng giải mã giữa các phiên bản payload phụ thuộc vào quy tắc tiến hóa schema chứ không phải correlation ID."
+          - id: "B"
+            answer: "Thay thế mã định danh của mọi đối tượng nghiệp vụ"
+            explanation: "Sai vì correlation ID dùng cho truy vết luồng xử lý kỹ thuật, không thay thế khóa chính hay mã định danh thực thể nghiệp vụ như `orderId`."
+          - id: "C"
+            answer: "Đảm bảo consumer group không cần ghi nhận offset"
+            explanation: "Sai vì consumer group vẫn cần commit offset để quản lý tiến độ đọc dữ liệu trên partition."
+          - id: "D"
+            answer: "Liên kết các message thuộc cùng một luồng xử lý"
+            explanation: "Đúng vì khi một yêu cầu ban đầu kích hoạt chuỗi lệnh và sự kiện qua nhiều dịch vụ bất đồng bộ, việc truyền tiếp `correlationId` giúp gom nhóm log và theo dấu trọn vẹn hành trình xử lý liên dịch vụ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Schema registry trong hệ thống messaging thường hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự chạy code nghiệp vụ mà consumer chưa triển khai"
+            explanation: "Sai vì Schema Registry chỉ lưu trữ và kiểm soát hợp đồng dữ liệu, không thực thi logic nghiệp vụ thay cho dịch vụ consumer."
+          - id: "B"
+            answer: "Quản lý phiên bản schema và kiểm tra quy tắc tương thích"
+            explanation: "Đúng vì Schema Registry lưu tập trung các phiên bản schema (như Avro, Protobuf, JSON Schema), cấp schema ID để rút gọn payload và tự động kiểm tra tính tương thích (backward/forward/full) trước khi cho phép đăng ký bản mới."
+          - id: "C"
+            answer: "Tự xóa message đã xử lý trong mọi loại broker"
+            explanation: "Sai vì chính sách lưu giữ hoặc xóa thông điệp do broker và cấu hình retention/ack quản lý."
+          - id: "D"
+            answer: "Thay thế mọi chính sách xác thực của producer"
+            explanation: "Sai vì xác thực kết nối và phân quyền publish lên kênh vẫn do cơ chế bảo mật của broker thực hiện."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Thay đổi payload nào thường dễ tương thích với consumer bỏ qua trường lạ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa thuộc tính bắt buộc mà consumer cũ đang đọc"
+            explanation: "Sai vì thiếu trường mà consumer cũ phụ thuộc sẽ gây lỗi giải mã hoặc hỏng logic xử lý."
+          - id: "B"
+            answer: "Đổi kiểu thuộc tính định danh từ số thành đối tượng"
+            explanation: "Sai vì đổi kiểu dữ liệu làm vỡ trình phân tích dữ liệu (deserializer) của các consumer hiện hữu."
+          - id: "C"
+            answer: "Thêm thuộc tính tùy chọn mà consumer cũ không cần"
+            explanation: "Đúng vì các consumer áp dụng nguyên tắc bỏ qua trường chưa biết (tolerant reader) vẫn tiếp tục đọc đúng các trường cũ và bỏ qua trường tùy chọn mới mà không bị lỗi."
+          - id: "D"
+            answer: "Đổi tên trường dùng làm khóa liên kết dữ liệu"
+            explanation: "Sai vì đổi tên trường khiến consumer cũ tìm theo tên khóa cũ không còn thấy dữ liệu."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi thêm một trường bắt buộc vào schema mới, rủi ro tương thích nào có thể phát sinh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer cũ tự sinh trường mới từ dữ liệu đã lưu trước"
+            explanation: "Sai vì consumer cũ hoàn toàn không biết đến trường mới được thêm sau nó."
+          - id: "B"
+            answer: "Broker tự sửa mọi message lịch sử sang định dạng mới"
+            explanation: "Sai vì broker lưu giữ thông điệp theo dạng bất biến và không tự chuyển đổi hay bịa thêm dữ liệu cho trường bắt buộc mới."
+          - id: "C"
+            answer: "Producer cũ có thể không tạo payload hợp lệ theo schema mới"
+            explanation: "Đúng vì nếu schema mới thêm trường bắt buộc (không có giá trị mặc định), các producer cũ chưa kịp nâng cấp sẽ gửi thiếu trường đó và bị từ chối hoặc làm lỗi consumer mới đang kỳ vọng trường bắt buộc."
+          - id: "D"
+            answer: "Mọi producer cũ luôn cập nhật schema ngay khi publish"
+            explanation: "Sai vì trong hệ thống phân tán, các producer và consumer thường được triển khai độc lập theo từng đợt chứ không cập nhật đồng thời."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi payload hỗ trợ nhiều phiên bản, consumer nên tiếp cận thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận diện schema/version rồi giải mã theo hợp đồng phù hợp"
+            explanation: "Đúng vì đọc đúng thông tin phiên bản (qua schema ID, header `schemaVersion` hoặc trường phiên bản) giúp consumer chọn bộ giải mã và bộ chuyển đổi thích hợp cho cả thông điệp cũ tồn đọng lẫn thông điệp mới."
+          - id: "B"
+            answer: "Luôn giả định mọi payload có cấu trúc từ phiên bản mới nhất"
+            explanation: "Sai vì trong thời gian chuyển tiếp hoặc khi replay log cũ, hàng đợi vẫn còn thông điệp của phiên bản trước nên giả định này dễ gây lỗi giải mã."
+          - id: "C"
+            answer: "Bỏ kiểm tra cấu trúc vì broker đã chấp nhận message"
+            explanation: "Sai vì nhiều broker chỉ chuyển tiếp byte thô mà không kiểm tra schema nội dung ứng dụng."
+          - id: "D"
+            answer: "Yêu cầu xóa toàn bộ message cũ khỏi kho lưu trữ"
+            explanation: "Sai vì xóa bỏ các thông điệp hợp lệ chưa xử lý sẽ gây mất dữ liệu nghiệp vụ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Poison message trong hệ thống xử lý hàng đợi thường chỉ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message hợp lệ nhưng cần nhiều thời gian xử lý hơn"
+            explanation: "Sai vì thông điệp xử lý chậm chỉ là tác vụ nặng cần điều chỉnh timeout hoặc tối ưu, không phải poison message."
+          - id: "B"
+            answer: "Message chứa dữ liệu đã được consumer ghi thành công"
+            explanation: "Sai vì thông điệp đã xử lý thành công sẽ được ack bình thường chứ không gây lỗi lặp."
+          - id: "C"
+            answer: "Message lỗi lặp đi lặp lại với cùng điều kiện xử lý"
+            explanation: "Đúng vì poison message là thông điệp luôn gây thất bại mỗi khi consumer cố gắng xử lý (ví dụ sai định dạng, thiếu dữ liệu bắt buộc hoặc lỗi logic cố định), khiến vòng lặp retry thất bại liên tục nếu không cô lập."
+          - id: "D"
+            answer: "Message thuộc một partition có throughput rất cao"
+            explanation: "Sai vì thông lượng cao của partition phản ánh khối lượng tải chứ không chỉ thông điệp bị lỗi vĩnh viễn."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Dead-letter queue được dùng chủ yếu cho mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu mọi message thành công nhằm thay thế business log"
+            explanation: "Sai vì DLQ chỉ tiếp nhận các thông điệp thất bại vượt quá ngưỡng xử lý, không dùng cho thông điệp thành công."
+          - id: "B"
+            answer: "Lưu token của producer cho các consumer đăng nhập"
+            explanation: "Sai vì thông tin xác thực thuộc hệ thống quản lý bí mật/danh tính, không liên quan đến DLQ."
+          - id: "C"
+            answer: "Lưu tất cả message vừa gửi để thay database nghiệp vụ"
+            explanation: "Sai vì hàng đợi thông điệp và DLQ không thay thế cơ sở dữ liệu lưu trữ trạng thái nghiệp vụ."
+          - id: "D"
+            answer: "Lưu message không xử lý được để điều tra và khôi phục"
+            explanation: "Đúng vì dead-letter queue (DLQ) giúp tách các thông điệp lỗi cố định hoặc hết số lần retry ra khỏi luồng chính để tránh tắc nghẽn, đồng thời lưu lại kèm ngữ cảnh lỗi để đội ngũ kỹ thuật phân tích và phát lại sau khi khắc phục."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi gặp lỗi kết nối DB tạm thời, cách retry nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử lại có giới hạn với backoff và jitter"
+            explanation: "Đúng vì lỗi kết nối DB thường là lỗi tạm thời (transient fault); thử lại với thời gian chờ tăng dần (backoff) kèm ngẫu nhiên hóa (jitter) và giới hạn số lần giúp hệ thống tự hồi phục mà không gây bão kết nối lên DB đang yếu."
+          - id: "B"
+            answer: "Thử lại ngay liên tục mà không đặt số lần tối đa"
+            explanation: "Sai vì retry tức thì không giới hạn sẽ làm cạn tài nguyên CPU/thread của consumer và bồi thêm áp lực lên DB đang gặp sự cố."
+          - id: "C"
+            answer: "Chuyển tất cả lỗi 4xx thành lỗi kết nối tạm thời"
+            explanation: "Sai vì lỗi dữ liệu hay nghiệp vụ không hợp lệ là lỗi cố định, không nên đánh đồng với lỗi hạ tầng tạm thời."
+          - id: "D"
+            answer: "Bỏ qua bước ghi DB nhưng vẫn ack thành công"
+            explanation: "Sai vì ack thành công khi chưa ghi DB sẽ làm mất dữ liệu giao dịch một cách âm thầm."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Với payload sai schema không thể giải mã, chiến lược xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử lại vô hạn với khoảng chờ ngày càng ngắn"
+            explanation: "Sai vì payload bị hỏng cấu trúc sẽ không thể tự hợp lệ sau các lần thử lại, gây lãng phí tài nguyên và tắc hàng đợi."
+          - id: "B"
+            answer: "Phân loại lỗi cố định và chuyển sang luồng xử lý lỗi"
+            explanation: "Đúng vì lỗi giải mã/sai schema là lỗi vĩnh viễn (non-retryable); consumer cần nhận diện sớm, không retry vô ích mà đẩy ngay sang DLQ hoặc luồng cảnh báo lỗi để điều tra nguyên nhân từ producer."
+          - id: "C"
+            answer: "Xác nhận đã xử lý thành công dù chưa đọc được dữ liệu"
+            explanation: "Sai vì nuốt lỗi và ack thành công mà không ghi nhận vào DLQ hay hệ thống giám sát sẽ khiến dữ liệu biến mất không dấu vết."
+          - id: "D"
+            answer: "Chờ producer tự sửa message đang nằm trong broker"
+            explanation: "Sai vì thông điệp đã gửi lên broker thường bất biến và producer không sửa trực tiếp được thông điệp đang chờ trong hàng đợi."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Exponential backoff kết hợp jitter giúp giảm rủi ro gì trong retry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhiều consumer đồng loạt gửi lại và gây quá tải"
+            explanation: "Đúng vì nếu nhiều consumer cùng gặp lỗi tại một thời điểm và chờ đúng cùng một khoảng thời gian cố định, chúng sẽ đồng loạt retry cùng lúc (thundering herd); thêm backoff và jitter giúp dàn đều các lần thử lại theo thời gian."
+          - id: "B"
+            answer: "Consumer nhận message thuộc quá nhiều schema khác nhau"
+            explanation: "Sai vì đa dạng phiên bản schema là vấn đề quản lý hợp đồng, không liên quan đến độ trễ retry."
+          - id: "C"
+            answer: "Producer gửi message có kích thước payload quá lớn"
+            explanation: "Sai vì cơ chế backoff và jitter điều phối thời điểm thử lại chứ không nén hay cắt nhỏ kích thước payload."
+          - id: "D"
+            answer: "Một message bị phân phối vào partition không mong muốn"
+            explanation: "Sai vì việc chọn partition phụ thuộc vào partition key và bộ phân vùng phía producer."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Vì sao cần giới hạn số lần retry hoặc tổng thời gian retry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo mọi sự cố đều được khắc phục bằng retry"
+            explanation: "Sai vì các lỗi cố định (như sai schema hoặc thiếu dữ liệu bắt buộc) không bao giờ tự khỏi dù retry bao nhiêu lần."
+          - id: "B"
+            answer: "Bắt consumer bỏ qua mọi message có thể thành công"
+            explanation: "Sai vì ngưỡng retry hợp lý vẫn cho phép lỗi tạm thời có đủ cơ hội thử lại trước khi chuyển sang DLQ, chứ không bỏ qua thông điệp khỏe mạnh."
+          - id: "C"
+            answer: "Tránh giữ tác vụ lỗi vô hạn và làm nghẽn năng lực xử lý"
+            explanation: "Đúng vì nếu retry vô hạn, các thông điệp lỗi sẽ chiếm dụng liên tục worker, bộ đệm và kết nối downstream, làm sụt giảm năng lực xử lý cho các thông điệp hợp lệ khác."
+          - id: "D"
+            answer: "Cho phép broker tự thay đổi quy tắc schema hiện tại"
+            explanation: "Sai vì giới hạn retry là chính sách kiểm soát phục hồi lỗi, không làm thay đổi quy tắc schema."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Khi một poison message chặn các message phía sau cùng queue, hướng xử lý nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát lại ngay vô hạn trước khi nhận message tiếp"
+            explanation: "Sai vì phát lại vô hạn ngay tại đầu hàng đợi chính là nguyên nhân trực tiếp gây tắc nghẽn (head-of-line blocking) cho toàn bộ các thông điệp đứng sau."
+          - id: "B"
+            answer: "Chuyển sang DLQ theo chính sách để giải phóng luồng"
+            explanation: "Đúng vì sau khi thử lại theo ngưỡng cấu hình mà vẫn thất bại (hoặc phát hiện lỗi cố định), việc đưa poison message sang DLQ giúp mở thông đường cho các thông điệp hợp lệ phía sau tiếp tục được xử lý."
+          - id: "C"
+            answer: "Dừng tất cả producer đến khi có người sửa bằng tay"
+            explanation: "Sai vì dừng toàn bộ producer gây gián đoạn diện rộng các dịch vụ khác không liên quan đến thông điệp lỗi."
+          - id: "D"
+            answer: "Xóa toàn bộ message còn lại để tránh chờ lâu"
+            explanation: "Sai vì xóa các thông điệp hợp lệ phía sau sẽ gây mất mát dữ liệu nghiêm trọng."
+        correctAnswerId: "B"
+      - index: 12
+        question: "Backpressure trong consumer pipeline nhằm giải quyết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều tiết tốc độ nhận khi năng lực xử lý không theo kịp"
+            explanation: "Đúng vì cơ chế backpressure (như giới hạn `prefetch count`, `max.poll.records`, hoặc tạm dừng nhận khi hàng đợi nội bộ đầy) giúp consumer không kéo về quá nhiều thông điệp vượt quá sức xử lý, tránh tràn bộ nhớ và timeout ack."
+          - id: "B"
+            answer: "Tăng số message phát ra dù bộ đệm đã gần đầy"
+            explanation: "Sai vì tăng tốc độ nhận khi bộ đệm đã đầy sẽ làm tình trạng quá tải và lỗi tràn bộ nhớ (OOM) trầm trọng hơn."
+          - id: "C"
+            answer: "Bỏ qua yêu cầu xác nhận để luôn giảm số lần gọi"
+            explanation: "Sai vì bỏ qua ack sẽ đánh đổi độ tin cậy giao nhận chứ không phải kỹ thuật điều tiết lưu lượng."
+          - id: "D"
+            answer: "Buộc producer dùng cùng kết nối mạng với consumer"
+            explanation: "Sai vì backpressure là cơ chế kiểm soát luồng tiêu thụ, không gộp chung kết nối mạng của producer và consumer."
+        correctAnswerId: "A"
+      - index: 13
+        question: "Khi tăng worker nhận message, giới hạn nào cần xem xét bên cạnh số worker?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng trường tùy chọn trong schema của message"
+            explanation: "Sai vì số lượng trường tùy chọn trong schema hầu như không phải nút thắt mở rộng song song cho cụm worker."
+          - id: "B"
+            answer: "Độ dài tên queue trong cấu hình định tuyến"
+            explanation: "Sai vì tên hàng đợi chỉ là định danh chuỗi, không giới hạn khả năng mở rộng thông lượng xử lý."
+          - id: "C"
+            answer: "Số partition, quota broker và năng lực downstream"
+            explanation: "Đúng vì mở rộng số worker chỉ hiệu quả khi số partition đủ chia tải, broker đáp ứng được kết nối/IOPS và hệ thống downstream (như DB hoặc API đích) chịu được lượng đồng thời tăng thêm mà không bị nghẽn."
+          - id: "D"
+            answer: "Số lượng consumer từng kết nối trong lịch sử hệ thống"
+            explanation: "Sai vì lịch sử các consumer đã ngắt kết nối không quyết định năng lực chịu tải hiện tại của pipeline."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Nhất quán dữ liệu, bảo mật, quan sát và kiểm thử"
+    questions:
+      - index: 0
+        question: "Transactional outbox giúp giải quyết tình huống nào giữa DB và broker?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DB đã commit nhưng event liên quan chưa được phát"
+            explanation: "Đúng vì nếu cập nhật DB và gọi trực tiếp broker tách rời nhau (dual-write), ứng dụng có thể crash sau khi commit DB nhưng trước khi gửi event; Outbox lưu event vào cùng DB transaction rồi relay ra broker sau nên tránh mất sự kiện."
+          - id: "B"
+            answer: "Consumer đã nhận event nhưng không biết loại payload"
+            explanation: "Sai vì nhận diện định dạng payload được giải quyết bằng metadata (`contentType`, schema ID) chứ không phải outbox."
+          - id: "C"
+            answer: "Producer đã xác thực nhưng chưa có kết nối TLS"
+            explanation: "Sai vì bảo mật kênh truyền mạng là vai trò của TLS chứ không phải mẫu thiết kế outbox."
+          - id: "D"
+            answer: "Broker phát lại message sau khi hết thời gian retry"
+            explanation: "Sai vì outbox nằm ở phía producer để bảo đảm ghi DB và phát sự kiện nhất quán, không thay đổi cơ chế phát lại của broker."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong outbox pattern, thao tác nào thường được ghi chung transaction?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi nghiệp vụ và bản ghi sự kiện outbox"
+            explanation: "Đúng vì ghi cập nhật bảng nghiệp vụ và chèn bản ghi vào bảng `outbox` trong cùng một local ACID transaction bảo đảm tính nguyên tử: có thay đổi nghiệp vụ thì chắc chắn có sự kiện chờ phát, và nếu rollback thì không phát sinh sự kiện ma."
+          - id: "B"
+            answer: "Gửi message đến broker và nhận ack từ consumer"
+            explanation: "Sai vì gửi mạng tới broker và chờ consumer là hai tiến trình phân tán bên ngoài không gộp vào một local DB transaction."
+          - id: "C"
+            answer: "Commit database của hai hệ thống ở hai vùng mạng"
+            explanation: "Sai vì outbox pattern được sinh ra để tránh phải dùng giao dịch phân tán (2PC) xuyên hai hệ thống khác nhau."
+          - id: "D"
+            answer: "Đọc offset consumer và thay đổi schema registry"
+            explanation: "Sai vì thao tác quản trị schema và đọc offset không liên quan đến giao dịch ghi dữ liệu nghiệp vụ của producer."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi chuyển outbox event bằng CDC, thành phần đọc thường theo dõi nguồn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP access log của các API gateway bên ngoài"
+            explanation: "Sai vì access log của gateway chỉ ghi lại lưu lượng HTTP vào ra chứ không phản ánh các bản ghi được commit trong bảng `outbox`."
+          - id: "B"
+            answer: "Nhật ký thay đổi DB để phát hiện bản ghi outbox"
+            explanation: "Đúng vì Change Data Capture (CDC) đọc trực tiếp transaction log (như WAL của PostgreSQL hoặc binlog của MySQL) để thu nhận bản ghi mới chèn vào bảng outbox theo thời gian gần thực với độ trễ thấp và ít tạo tải truy vấn quét lên DB."
+          - id: "C"
+            answer: "Trạng thái bộ nhớ đệm trong từng trình duyệt client"
+            explanation: "Sai vì cache trình duyệt nằm ở phía người dùng cuối, hoàn toàn không liên quan đến cơ sở dữ liệu backend."
+          - id: "D"
+            answer: "Bộ đếm kết nối mạng của consumer đang hoạt động"
+            explanation: "Sai vì số lượng kết nối của consumer chỉ là chỉ số giám sát kết nối, không chứa dữ liệu sự kiện từ bảng outbox."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Eventual consistency mô tả điều gì ở các hệ thống nhận event?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi consumer luôn thấy dữ liệu mới cùng một thời điểm"
+            explanation: "Sai vì mỗi consumer xử lý sự kiện qua hàng đợi với độ trễ khác nhau nên không thể cập nhật đồng thời tại cùng một khoảnh khắc."
+          - id: "B"
+            answer: "Trạng thái có thể lệch tạm thời và hội tụ sau khi cập nhật"
+            explanation: "Đúng vì trong tích hợp bất đồng bộ, giữa thời điểm producer thay đổi dữ liệu và lúc các consumer xử lý xong sự kiện luôn có độ trễ nhất định; trạng thái các bên tạm thời chênh lệch rồi hội tụ về nhất quán khi luồng sự kiện được xử lý xong."
+          - id: "C"
+            answer: "Mọi hệ thống dùng chung một transaction ACID duy nhất"
+            explanation: "Sai vì dùng một transaction ACID duy nhất là mô hình nhất quán mạnh tập trung, trái ngược với eventual consistency."
+          - id: "D"
+            answer: "Mọi bản sao cần được ghi xong trước khi producer trả"
+            explanation: "Sai vì nếu bắt buộc ghi xong đồng bộ ở mọi hệ thống đích mới trả kết quả thì đó là synchronous strong consistency."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi nghi ngờ bỏ sót sự kiện đồng bộ, reconciliation dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự tăng số lần retry bất kể lỗi thuộc loại nào"
+            explanation: "Sai vì tăng retry không giải quyết được các sự kiện đã bị bỏ sót hoàn toàn hoặc bị rơi trước khi vào broker."
+          - id: "B"
+            answer: "Bỏ qua các message có cùng correlation ID"
+            explanation: "Sai vì correlation ID dùng để truy vết chuỗi gọi; bỏ qua theo correlation ID có thể làm rơi thêm sự kiện hợp lệ."
+          - id: "C"
+            answer: "Đối chiếu dữ liệu và khôi phục các sai lệch đã phát sinh"
+            explanation: "Đúng vì quy trình đối soát (reconciliation) định kỳ so sánh trạng thái giữa hệ thống nguồn và hệ thống đích (hoặc qua API truy vấn nguồn chuẩn) để phát hiện bản ghi thiếu/lệch và phát bù hoặc đồng bộ lại."
+          - id: "D"
+            answer: "Tự chuyển hệ thống thành xử lý đồng bộ tức thời"
+            explanation: "Sai vì reconciliation là cơ chế bù đắp và kiểm toán dữ liệu cho kiến trúc bất đồng bộ chứ không biến đổi kiến trúc sang đồng bộ."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Sử dụng TLS cho kết nối với broker chủ yếu bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo message giữ thứ tự tuyệt đối giữa mọi topic"
+            explanation: "Sai vì TLS bảo mật lớp truyền tải giữa client và broker, không quy định thứ tự phân vùng giữa các topic."
+          - id: "B"
+            answer: "Tự động cấp quyền đọc toàn bộ queue cho consumer"
+            explanation: "Sai vì phân quyền đọc ghi theo từng kênh được kiểm soát bởi ACL/authorization chứ không tự động mở toàn quyền qua TLS."
+          - id: "C"
+            answer: "Mã hóa truyền dẫn và xác minh danh tính endpoint"
+            explanation: "Đúng vì TLS mã hóa luồng byte giữa producer/consumer với broker để chống nghe lén hoặc chỉnh sửa trên mạng, đồng thời dùng chứng chỉ số để xác thực danh tính server (và client nếu bật mTLS)."
+          - id: "D"
+            answer: "Bảo đảm tác vụ DB không thực hiện lặp sau retry"
+            explanation: "Sai vì chống lặp tác dụng phụ ở DB là nhiệm vụ của idempotent consumer, không phải của giao thức TLS."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Quyền của tài khoản producer và consumer nên được cấp như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp quyền quản trị toàn broker để tránh lỗi kết nối"
+            explanation: "Sai vì cấp quyền admin cho mọi ứng dụng vi phạm nguyên tắc đặc quyền tối thiểu, làm tăng rủi ro xóa nhầm queue hoặc đọc trộm dữ liệu nhạy cảm nếu lộ khóa."
+          - id: "B"
+            answer: "Dùng một mật khẩu chung cho mọi service trong cụm"
+            explanation: "Sai vì dùng chung một tài khoản/mật khẩu khiến không thể kiểm toán hành vi từng dịch vụ và không thể thu hồi khóa cục bộ khi một dịch vụ bị xâm nhập."
+          - id: "C"
+            answer: "Cho mọi producer quyền đọc message của tất cả queue"
+            explanation: "Sai vì producer chỉ cần quyền gửi lên kênh được chỉ định chứ không cần quyền đọc các hàng đợi của dịch vụ khác."
+          - id: "D"
+            answer: "Tách quyền publish và consume theo kênh cần truy cập"
+            explanation: "Đúng vì áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) bằng cách cấp danh tính riêng cho từng dịch vụ và chỉ cho phép publish hoặc consume đúng topic/queue thuộc phạm vi nghiệp vụ của nó."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi message chứa dữ liệu cá nhân, biện pháp log nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Che trường nhạy cảm và log ID phục vụ theo dõi"
+            explanation: "Đúng vì che mờ hoặc loại bỏ dữ liệu cá nhân (PII) trước khi ghi log giúp tuân thủ bảo mật và riêng tư, trong khi vẫn giữ lại `messageId`, `correlationId` và mã lỗi để truy vết sự cố."
+          - id: "B"
+            answer: "Ghi toàn bộ payload vào mọi log để dễ đối chiếu"
+            explanation: "Sai vì ghi nguyên văn payload chứa dữ liệu cá nhân vào hệ thống log tập trung dễ gây rò rỉ thông tin nhạy cảm và vi phạm quy định bảo vệ dữ liệu."
+          - id: "C"
+            answer: "Đưa dữ liệu cá nhân vào routing key công khai"
+            explanation: "Sai vì routing key thường xuất hiện trong chỉ số giám sát, log broker và cấu hình định tuyến nên không được chứa thông tin cá nhân nhạy cảm."
+          - id: "D"
+            answer: "Tắt toàn bộ ghi nhận message ID và mã lỗi"
+            explanation: "Sai vì bỏ hết thông tin định danh kỹ thuật và mã lỗi sẽ khiến đội vận hành mất khả năng chẩn đoán khi có lỗi tích hợp."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Consumer lag trong broker dạng log thường được hiểu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số broker bị tắt trong khoảng thời gian gần đây"
+            explanation: "Sai vì số node broker ngừng hoạt động phản ánh tình trạng sẵn sàng của cụm hạ tầng, không phải consumer lag."
+          - id: "B"
+            answer: "Số lần schema được thay đổi từ khi triển khai"
+            explanation: "Sai vì số phiên bản schema chỉ phản ánh lịch sử tiến hóa hợp đồng dữ liệu."
+          - id: "C"
+            answer: "Khoảng cách giữa vị trí ghi và vị trí đã tiêu thụ"
+            explanation: "Đúng vì consumer lag đo độ trễ theo số lượng thông điệp tồn đọng (hiệu giữa log-end offset mới nhất đã ghi trên partition và committed offset của consumer group)."
+          - id: "D"
+            answer: "Khoảng trễ DNS khi producer khởi tạo kết nối"
+            explanation: "Sai vì độ trễ phân giải DNS là thời gian thiết lập kết nối mạng ban đầu, không phải lượng thông điệp tồn đọng chưa tiêu thụ."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Để phát hiện kẹt xử lý message, bộ chỉ số nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lag, tuổi message, tỷ lệ lỗi và lượng vào DLQ"
+            explanation: "Đúng vì kết hợp theo dõi `consumer lag` (độ tồn đọng), độ tuổi của thông điệp cũ nhất chưa xử lý (message age), tỷ lệ lỗi/retry và tốc độ đổ vào DLQ giúp phát hiện kịp thời cả tình trạng tắc nghẽn lẫn poison message."
+          - id: "B"
+            answer: "Tổng số file cấu hình của mỗi dịch vụ đang chạy"
+            explanation: "Sai vì số lượng tệp cấu hình là thông tin tĩnh, không phản ánh sức khỏe luồng xử lý thông điệp lúc chạy."
+          - id: "C"
+            answer: "Tổng số dòng code trong các lớp producer và consumer"
+            explanation: "Sai vì kích thước mã nguồn không cho biết hàng đợi có đang bị ùn ứ hay lỗi xử lý hay không."
+          - id: "D"
+            answer: "Dung lượng trang tài liệu mô tả các schema mới"
+            explanation: "Sai vì kích thước tài liệu không liên quan đến trạng thái vận hành của pipeline thông điệp."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Integration test cho at-least-once nên bao gồm kịch bản nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Producer gửi một message thành công khi không xảy ra lỗi"
+            explanation: "Sai vì kịch bản suôn sẻ (happy path) không kiểm chứng được điều gì xảy ra khi hệ thống giao trùng hoặc phát lại sau sự cố."
+          - id: "B"
+            answer: "Kiểm tra serialize và deserialize payload trong bộ nhớ"
+            explanation: "Sai vì kiểm tra tuần tự hóa trong bộ nhớ chỉ xác nhận định dạng dữ liệu, không kiểm tra được tương tác ack/retry giữa consumer, DB và broker."
+          - id: "C"
+            answer: "Kiểm tra một request HTTP đơn lẻ trả về status 200"
+            explanation: "Sai vì một lời gọi HTTP đơn lẻ không mô phỏng được vòng đời bất đồng bộ và giao nhận lại của hàng đợi."
+          - id: "D"
+            answer: "Consumer ghi DB rồi crash trước ack và nhận lại message"
+            explanation: "Đúng vì kịch bản này tái hiện đúng điều kiện biên của at-least-once: kiểm chứng khi broker phát lại thông điệp đã xử lý trước đó, consumer vẫn nhận diện trùng an toàn và không tạo ra bản ghi DB nhân đôi."
+        correctAnswerId: "D"

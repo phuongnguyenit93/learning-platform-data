@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "HTTP cơ bản cho client: URI, phương thức, mã trạng thái và header"
+    questions:
+      - index: 0
+        question: "Client muốn gửi giá trị query `q` bằng `a&b`. Cách tạo URI nào giữ nguyên một giá trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa thành `?q=a%26b` trong URI request."
+            explanation: "Đúng vì ký tự `&` là dấu phân tách cặp khóa-giá trị trong query string theo RFC 3986, nên percent-encode thành `%26` giúp server giải mã `q` thành đúng một giá trị `a&b`."
+          - id: B
+            answer: "Thay thành `?q=a/b` trong URI request."
+            explanation: "Sai vì đổi `&` thành `/` làm biến đổi giá trị gốc từ `a&b` sang `a/b`, không còn giữ nguyên dữ liệu cần gửi."
+          - id: C
+            answer: "Nối `?q=a&b` trực tiếp vào URI request."
+            explanation: "Sai vì dấu `&` không mã hóa sẽ bị parser phía server tách thành hai tham số riêng: `q=a` và `b` (giá trị rỗng)."
+          - id: D
+            answer: "Mã hóa thành `?q=a+b` trong URI request."
+            explanation: "Sai vì trong chuẩn `application/x-www-form-urlencoded`, dấu `+` được giải mã thành khoảng trắng (`a b`) chứ không phải ký tự `&`."
+        correctAnswerId: A
+      - index: 1
+        question: "Base URI là `https://api.example.com/v1/`. Tham chiếu tương đối `orders` được resolve thành gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`https://api.example.com/v1/orders`."
+            explanation: "Đúng vì theo thuật toán resolve URI tương đối của RFC 3986 (và `URI.resolve` trong Java), base URI kết thúc bằng dấu `/` giữ nguyên đoạn `/v1/` rồi ghép `orders` thành `/v1/orders`."
+          - id: B
+            answer: "`https://api.example.com/v1?orders`."
+            explanation: "Sai vì `orders` là đường dẫn tương đối không bắt đầu bằng `?`, nên không được chuyển thành chuỗi query."
+          - id: C
+            answer: "`https://api.example.com/v1orders`."
+            explanation: "Sai vì dấu `/` cuối trong base URI `/v1/` vẫn được giữ lại khi ghép đoạn path mới, không bị xóa để nối dính thành `v1orders`."
+          - id: D
+            answer: "`https://api.example.com/orders`."
+            explanation: "Sai vì kết quả này chỉ xảy ra nếu base URI là `https://api.example.com/v1` (không có `/` cuối) hoặc tham chiếu tương đối là `/orders`."
+        correctAnswerId: A
+      - index: 2
+        question: "Theo HTTP, GET được coi là phương thức safe khi đáp ứng ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client gửi lại GET đúng một lần trên mỗi kết nối."
+            explanation: "Sai vì tính safe mô tả bản chất chỉ đọc của thao tác chứ không giới hạn số lần client gửi GET trên một kết nối."
+          - id: B
+            answer: "Client không yêu cầu thay đổi trạng thái tài nguyên."
+            explanation: "Đúng vì theo RFC 9110, phương thức được xem là safe khi ngữ nghĩa chỉ nhằm truy xuất thông tin và client không kỳ vọng gây thay đổi trạng thái trên server."
+          - id: C
+            answer: "Response không được có body hoặc header cache."
+            explanation: "Sai vì phản hồi của GET thường mang phần body chứa biểu diễn tài nguyên và có thể kèm các header điều khiển cache như `Cache-Control` hay `ETag`."
+          - id: D
+            answer: "Server bảo đảm không ghi log hoặc sinh metric nào."
+            explanation: "Sai vì server vẫn có thể ghi log truy cập, đếm metric hoặc cập nhật cache nội bộ miễn là không thực hiện thay đổi trạng thái nghiệp vụ do client yêu cầu."
+        correctAnswerId: B
+      - index: 3
+        question: "Client gửi `POST /payments` rồi bị timeout. Nguy cơ nào phải tính đến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Status chưa có nên server chắc chắn đã rollback."
+            explanation: "Sai vì việc client không nhận được status không đồng nghĩa server đã hủy giao dịch; server có thể đã commit xong ngay trước khi phản hồi bị rớt hoặc chậm."
+          - id: B
+            answer: "Timeout xác nhận server chưa hề nhận request."
+            explanation: "Sai vì ngoại trừ lỗi xảy ra trước khi kết nối thành công, read/request timeout chỉ cho biết client chưa nhận đủ phản hồi trong hạn mức, không chứng minh request chưa tới server."
+          - id: C
+            answer: "HTTP tự loại request trùng bằng connection ID."
+            explanation: "Sai vì giao thức HTTP không có cơ chế tự chống trùng lặp request theo connection ID; nếu client tự ý gửi lại POST, server sẽ xử lý như giao dịch mới trừ khi có idempotency key."
+          - id: D
+            answer: "Server có thể đã tạo thanh toán trước khi mất phản hồi."
+            explanation: "Đúng vì với thao tác không idempotent như `POST /payments`, timeout tạo ra trạng thái bất định: yêu cầu có thể đã được xử lý thành công ở server nên retry mù quáng dễ gây trừ tiền hai lần."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao gửi lại cùng PUT đến cùng URI thường được coi là idempotent?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "PUT bắt buộc bỏ qua body của request thứ hai."
+            explanation: "Sai vì server vẫn xử lý request PUT lặp lại (thay thế tài nguyên bằng cùng biểu diễn gửi lên) chứ không bỏ qua body."
+          - id: B
+            answer: "Mỗi lần PUT đều phải tạo thêm một tài nguyên mới."
+            explanation: "Sai vì hành vi tạo thêm tài nguyên mới qua mỗi lần gọi là đặc trưng của POST không idempotent, còn PUT nhắm vào cùng URI đích."
+          - id: C
+            answer: "Lặp cùng PUT có tác động dự định như gửi một lần."
+            explanation: "Đúng vì theo RFC 9110, PUT thay thế trạng thái đích bằng payload được gửi; thực hiện cùng yêu cầu nhiều lần liên tiếp cho trạng thái tài nguyên cuối cùng giống như thực hiện một lần."
+          - id: D
+            answer: "PUT chỉ được gửi khi tài nguyên chưa từng tồn tại."
+            explanation: "Sai vì PUT có thể vừa tạo mới tại URI xác định nếu chưa có, vừa cập nhật thay thế toàn bộ nếu tài nguyên tại URI đó đã tồn tại."
+        correctAnswerId: C
+      - index: 5
+        question: "Với HTTP PATCH, phát biểu nào đúng về tính idempotent?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "PATCH luôn safe vì không tạo tài nguyên mới."
+            explanation: "Sai vì PATCH làm thay đổi trạng thái tài nguyên trên server nên không bao giờ là phương thức safe."
+          - id: B
+            answer: "PATCH có thể idempotent tùy theo phép cập nhật."
+            explanation: "Đúng vì nếu payload PATCH gán giá trị tuyệt đối (ví dụ đặt `status = PAID`) thì lặp lại cho kết quả giống nhau, nhưng nếu là phép tăng/thêm (`balance + 10`) thì không idempotent."
+          - id: C
+            answer: "PATCH luôn idempotent vì chỉ sửa một phần dữ liệu."
+            explanation: "Sai vì cập nhật từng phần vẫn có thể chứa phép biến đổi tương đối (như cộng dồn số lượng hoặc nối thêm phần tử vào mảng), khiến lặp lại tạo khác biệt."
+          - id: D
+            answer: "PATCH bắt buộc chỉ thay một trường trong mỗi lần."
+            explanation: "Sai vì chuẩn HTTP PATCH (RFC 5789) không giới hạn số lượng trường được phép sửa trong một tài liệu mô tả thay đổi."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi HTTP client nhận status `204 No Content`, cần xử lý body như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu server gửi body có trường `Location`."
+            explanation: "Sai vì `Location` là HTTP response header (thường đi cùng `201` hoặc `3xx`), không phải trường trong body của phản hồi `204`."
+          - id: B
+            answer: "Không kỳ vọng body nội dung trong response đó."
+            explanation: "Đúng vì theo RFC 9110, mã `204 No Content` báo hiệu yêu cầu đã xử lý thành công và thông điệp phản hồi không được chứa message body, nên client không cần parse body."
+          - id: C
+            answer: "Đọc JSON body biểu diễn tài nguyên vừa được tạo."
+            explanation: "Sai vì phản hồi trả về body tài nguyên mới tạo thường dùng mã `201 Created` hoặc `200 OK`, trong khi `204` không mang body."
+          - id: D
+            answer: "Đọc error body để lấy mã lỗi của operation."
+            explanation: "Sai vì `204` thuộc nhóm thành công `2xx`, không phải phản hồi lỗi `4xx`/`5xx` mang error body."
+        correctAnswerId: B
+      - index: 7
+        question: "HTTP `429 Too Many Requests` thường báo hiệu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Server từ chối vì thông tin xác thực chưa hợp lệ."
+            explanation: "Sai vì từ chối do thiếu hoặc sai thông tin xác thực tương ứng với mã `401 Unauthorized`, không phải `429`."
+          - id: B
+            answer: "Server từ chối vì kích thước request vượt giới hạn."
+            explanation: "Sai vì kích thước payload quá lớn được báo bằng mã `413 Content Too Large`, không phải `429`."
+          - id: C
+            answer: "Server tạm thời không sẵn sàng xử lý yêu cầu."
+            explanation: "Sai vì trạng thái server bảo trì hoặc quá tải chung thường trả về `503 Service Unavailable`, trong khi `429` nhắm vào ngưỡng tần suất gọi của client."
+          - id: D
+            answer: "Server đang giới hạn tốc độ request của client."
+            explanation: "Đúng vì theo RFC 6585, mã `429 Too Many Requests` cho biết client đã gửi quá nhiều request trong một khoảng thời gian (rate limiting) và thường kèm header `Retry-After`."
+        correctAnswerId: D
+      - index: 8
+        question: "Trong HTTP request có body, vai trò `Content-Type` và `Accept` khác nhau ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Accept` mô tả body gửi; `Content-Type` mô tả response mong muốn."
+            explanation: "Sai vì mô tả này đảo ngược hoàn toàn vai trò của hai header: `Content-Type` gắn với dữ liệu đang gửi đi, còn `Accept` dùng cho thương lượng định dạng phản hồi."
+          - id: B
+            answer: "`Content-Type` mã hóa URI; `Accept` cấu hình request timeout."
+            explanation: "Sai vì cả hai header đều liên quan tới media type (như `application/json`), không dùng để mã hóa URI hay thiết lập timeout."
+          - id: C
+            answer: "`Accept` giới hạn method; `Content-Type` giới hạn response status."
+            explanation: "Sai vì kiểm soát phương thức HTTP cho phép thuộc về `Allow` hoặc CORS, không phải `Accept` hay `Content-Type`."
+          - id: D
+            answer: "`Content-Type` mô tả body gửi; `Accept` mô tả response mong muốn."
+            explanation: "Đúng vì `Content-Type` khai báo định dạng của payload nằm trong request body để server parse đúng, còn `Accept` thông báo các media type mà client muốn nhận trong response."
+        correctAnswerId: D
+      - index: 9
+        question: "Thông thường, client nên hiểu `401` và `403` khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`401` báo thiếu resource; `403` báo sai đường dẫn URL."
+            explanation: "Sai vì không tìm thấy tài nguyên hoặc sai đường dẫn URL được biểu thị bằng mã `404 Not Found`, không phải `401` hay `403`."
+          - id: B
+            answer: "`401` là lỗi timeout; `403` là lỗi kết nối TCP."
+            explanation: "Sai vì lỗi timeout và kết nối TCP xảy ra ở tầng mạng hoặc cổng proxy (`504`/`502`), còn `401` và `403` đều thuộc nhóm bảo mật xác thực/phân quyền."
+          - id: C
+            answer: "`401` thiếu xác thực hợp lệ; `403` bị từ chối quyền."
+            explanation: "Đúng vì `401 Unauthorized` cho biết danh tính chưa được xác thực hợp lệ (thiếu hoặc hết hạn token/credentials), còn `403 Forbidden` nghĩa là server đã hiểu yêu cầu nhưng tài khoản không có quyền truy cập."
+          - id: D
+            answer: "`401` yêu cầu đổi method; `403` cho phép retry tự động."
+            explanation: "Sai vì yêu cầu đổi HTTP method tương ứng với `405 Method Not Allowed`, còn `403` thường không nên retry tự động vì quyền hạn sẽ không tự thay đổi."
+        correctAnswerId: C
+      - index: 10
+        question: "HTTP client truyền OAuth bearer access token bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi `Authorization: Bearer <token>` trong request."
+            explanation: "Đúng vì RFC 6750 quy định chuẩn truyền OAuth 2.0 Bearer token qua header `Authorization` với scheme `Bearer` theo sau bởi access token."
+          - id: B
+            answer: "Gửi `Content-Type: Bearer <token>` trong request."
+            explanation: "Sai vì `Content-Type` dùng để khai báo media type của request body (như `application/json`), không chứa thông tin xác thực."
+          - id: C
+            answer: "Gửi `Cache-Control: Bearer <token>` trong request."
+            explanation: "Sai vì `Cache-Control` chỉ định chính sách lưu đệm (như `no-cache`, `max-age`), không dùng để truyền token xác thực."
+          - id: D
+            answer: "Gửi `Accept: Bearer <token>` trong request."
+            explanation: "Sai vì `Accept` khai báo kiểu dữ liệu phản hồi mà client mong đợi, không phải header mang thông tin xác thực."
+        correctAnswerId: A
+      - index: 11
+        question: "Để nối trace giữa HTTP client và server theo W3C Trace Context, client làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt trace ID vào header `Content-Length` của request."
+            explanation: "Sai vì `Content-Length` biểu diễn kích thước byte của message body; thay đổi giá trị này sẽ làm hỏng quá trình phân tích HTTP framing."
+          - id: B
+            answer: "Truyền ngữ cảnh trace qua HTTP header `traceparent`."
+            explanation: "Đúng vì đặc tả W3C Trace Context sử dụng header `traceparent` (mang version, trace-id, parent-id và trace-flags) để nối liền các span phân tán giữa client và server."
+          - id: C
+            answer: "Đặt trace ID vào HTTP status của response."
+            explanation: "Sai vì HTTP status code là số nguyên 3 chữ số từ server trả về để báo kết quả xử lý, không thể mang trace ID từ client sang server."
+          - id: D
+            answer: "Đặt trace ID vào header `Accept` của request."
+            explanation: "Sai vì `Accept` dành cho thương lượng nội dung (content negotiation), server không đọc trace context phân tán từ header này."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "JDK HttpClient: kết nối, timeout, bất đồng bộ và xử lý phản hồi"
+    questions:
+      - index: 0
+        question: "Thiết kế nào giúp JDK `HttpClient` tận dụng kết nối tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng HttpClient trước khi tạo request mới."
+            explanation: "Sai vì đóng hoặc loại bỏ `HttpClient` ngay trước khi gửi request mới làm mất connection pool đang giữ kết nối Keep-Alive/HTTP/2."
+          - id: B
+            answer: "Tạo một HttpClient mới cho từng lần retry."
+            explanation: "Sai vì tạo mới `HttpClient` ở mỗi lần retry buộc phải mở kết nối TCP và bắt tay TLS lại từ đầu, tăng độ trễ và tiêu tốn socket/thread."
+          - id: C
+            answer: "Tạo một HttpClient mới sau mỗi response."
+            explanation: "Sai vì `HttpClient` quản lý internal connection pool và selector thread riêng; tạo mới liên tục gây rò rỉ hoặc lãng phí tài nguyên hệ thống."
+          - id: D
+            answer: "Tái sử dụng một HttpClient để gửi nhiều request."
+            explanation: "Đúng vì `java.net.http.HttpClient` là thread-safe và duy trì connection pool (HTTP/1.1 Keep-Alive và HTTP/2 multiplexing), nên tái sử dụng một instance giúp giảm chi phí TCP/TLS handshake."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong JDK HttpClient, thiết lập timeout riêng cho `HttpRequest` bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `HttpRequest.Builder.connectTimeout(...)`."
+            explanation: "Sai vì `connectTimeout(Duration)` nằm trên `HttpClient.Builder` để giới hạn thời gian lập kết nối TCP, không có trên `HttpRequest.Builder`."
+          - id: B
+            answer: "Gọi `HttpClient.Builder.readTimeout(...)`."
+            explanation: "Sai vì `HttpClient.Builder` chỉ cung cấp `connectTimeout(Duration)` chứ không có phương thức tên `readTimeout`."
+          - id: C
+            answer: "Gọi `HttpRequest.Builder.timeout(Duration)`."
+            explanation: "Đúng vì `HttpRequest.Builder.timeout(Duration)` cho phép đặt giới hạn thời gian nhận trọn vẹn phản hồi cho riêng request đó (ném `HttpTimeoutException` nếu quá hạn)."
+          - id: D
+            answer: "Gọi `HttpResponse.Builder.timeout(...)`."
+            explanation: "Sai vì `HttpResponse` là kết quả phản hồi do `HttpClient` trả về, không có builder để cấu hình timeout trước khi gửi request."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong JDK HttpClient, `sendAsync(request, handler)` thường trả về kiểu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một `Stream<HttpResponse<T>>` đợi dữ liệu."
+            explanation: "Sai vì `sendAsync` không trả về `java.util.stream.Stream`, mà trả về future đại diện cho một kết quả bất đồng bộ."
+          - id: B
+            answer: "Một `HttpResponse<T>` hoàn tất đồng bộ."
+            explanation: "Sai vì trả về trực tiếp `HttpResponse<T>` sau khi chờ hoàn tất là hành vi của phương thức đồng bộ `send(request, handler)`."
+          - id: C
+            answer: "Một `CompletableFuture<HttpResponse<T>>`."
+            explanation: "Đúng vì `HttpClient.sendAsync` trả về `CompletableFuture<HttpResponse<T>>` ngay lập tức để caller có thể ghép chuỗi xử lý bất đồng bộ với `thenApply`, `thenAccept` hoặc `exceptionally`."
+          - id: D
+            answer: "Một `Publisher<HttpResponse<T>>` bất đồng bộ."
+            explanation: "Sai vì `Flow.Publisher` được dùng cho `BodyPublisher`/`BodySubscriber` trong tầng streaming của request/response body, không phải kiểu trả về của `sendAsync`."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn kiểm soát chính sách tự đi theo HTTP redirect với JDK HttpClient, làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `timeout(...)` để cho phép mọi redirect."
+            explanation: "Sai vì `timeout(...)` chỉ giới hạn thời gian xử lý request, không điều chỉnh hành vi đi theo mã `3xx` redirect."
+          - id: B
+            answer: "Cấu hình `followRedirects(...)` trên HttpClient builder."
+            explanation: "Đúng vì `HttpClient.Builder.followRedirects(HttpClient.Redirect)` cho phép chọn rõ chính sách `NEVER`, `ALWAYS` hoặc `NORMAL` (không tự redirect từ HTTPS xuống HTTP)."
+          - id: C
+            answer: "Dùng `Redirect.ALWAYS` mặc định ở mọi client."
+            explanation: "Sai vì mặc định của `HttpClient` là `Redirect.NEVER` chứ không phải `ALWAYS`, và việc luôn theo redirect có thể làm lộ header nhạy cảm nếu chuyển hướng sang HTTP hoặc domain khác."
+          - id: D
+            answer: "Thêm `Location` vào request để bật redirect."
+            explanation: "Sai vì `Location` là response header do server trả về kèm mã `3xx` để chỉ URL đích, không phải cấu hình bật redirect từ phía client."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi cấu hình HTTP client, connect timeout và request timeout khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai chỉ giới hạn thời gian tra cứu DNS trước lúc gửi request."
+            explanation: "Sai vì cả hai timeout bao gồm giai đoạn kết nối hoặc toàn bộ vòng đời nhận phản hồi HTTP chứ không chỉ giới hạn riêng bước DNS lookup."
+          - id: B
+            answer: "Request timeout chỉ đặt trên server; connect timeout chỉ ở client."
+            explanation: "Sai vì cả connect timeout và request timeout đều là cấu hình phòng thủ ở phía HTTP client khi gọi ra ngoài."
+          - id: C
+            answer: "Connect timeout giới hạn đọc body; request timeout giới hạn TCP handshake."
+            explanation: "Sai vì mô tả này bị đảo ngược: connect timeout giới hạn giai đoạn thiết lập kết nối, còn request timeout giới hạn thời gian chờ phản hồi cho request."
+          - id: D
+            answer: "Connect timeout giới hạn lập kết nối; request timeout giới hạn request."
+            explanation: "Đúng vì connect timeout khống chế thời gian chờ hoàn tất kết nối tới đích, còn request timeout khống chế thời gian chờ hoàn tất nhận phản hồi của yêu cầu đó."
+        correctAnswerId: D
+      - index: 5
+        question: "Với JDK `HttpClient`, handler nào dùng để nhận response body dạng chuỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `HttpRequest.Builder.body()` để nhận body."
+            explanation: "Sai vì `HttpRequest.Builder` dùng để xây dựng yêu cầu gửi đi (và không có phương thức `.body()` để đọc response)."
+          - id: B
+            answer: "Dùng `HttpClient.Builder.body()` để nhận body."
+            explanation: "Sai vì `HttpClient.Builder` cấu hình thuộc tính chung của client và không có phương thức `.body()` để đọc phản hồi."
+          - id: C
+            answer: "Dùng `BodyHandlers.ofString()` để nhận body."
+            explanation: "Đúng vì `HttpResponse.BodyHandlers.ofString()` tạo `BodyHandler<String>` để giải mã luồng byte phản hồi thành `String` (dùng charset trong header hoặc UTF-8 mặc định)."
+          - id: D
+            answer: "Dùng `BodyPublishers.ofString()` để nhận body."
+            explanation: "Sai vì `HttpRequest.BodyPublishers.ofString(...)` dùng để cung cấp nội dung cho request body gửi đi, không dùng để đọc response body."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Xử lý lỗi mạng, timeout, retry, idempotency và giải phóng tài nguyên"
+    questions:
+      - index: 0
+        question: "Khi DNS lookup thất bại trước lúc có HTTP response, client Java thường nhận gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`HttpResponse` với status 302 cùng `Location`."
+            explanation: "Sai vì mã `302` chỉ xuất hiện khi client đã kết nối được tới máy chủ HTTP và nhận về phản hồi chuyển hướng."
+          - id: B
+            answer: "`HttpResponse` với status 204 và body trống."
+            explanation: "Sai vì `204` là mã thành công do server HTTP gửi về sau khi kết nối thành công và xử lý xong request."
+          - id: C
+            answer: "`HttpResponse` với status 404 sau khi hoàn thành DNS."
+            explanation: "Sai vì mã `404` đòi hỏi quá trình DNS và kết nối TCP tới server phải thành công trước khi server trả về không tìm thấy đường dẫn."
+          - id: D
+            answer: "Lỗi kết nối/tra cứu tên thay vì HTTP status hợp lệ."
+            explanation: "Đúng vì khi phân giải DNS thất bại (như `UnknownHostException` hoặc `ConnectException`/`IOException`), kết nối TCP chưa thể thiết lập nên không hề có `HttpResponse` hay HTTP status code nào."
+        correctAnswerId: D
+      - index: 1
+        question: "Provider có thể treo không phản hồi. HTTP client nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt request timeout và báo lỗi có kiểm soát."
+            explanation: "Đúng vì đặt timeout chặn trên giúp giải phóng thread/socket khỏi trạng thái chờ vô thời hạn, đồng thời cho phép tầng gọi xử lý fallback hoặc báo lỗi rõ ràng."
+          - id: B
+            answer: "Bỏ request timeout và chỉ tăng số thread gửi."
+            explanation: "Sai vì tăng thread khi đầu kia bị treo chỉ làm tích tụ thêm các kết nối kẹt, nhanh chóng gây cạn kiệt thread pool và bộ nhớ."
+          - id: C
+            answer: "Retry vô hạn đến khi provider phản hồi lại."
+            explanation: "Sai vì retry vô hạn khi provider đang treo khiến tải đổ dồn lên hệ thống đích và làm nghẽn toàn bộ luồng xử lý của chính client."
+          - id: D
+            answer: "Vô hiệu hóa timeout nhưng mở thêm kết nối."
+            explanation: "Sai vì bỏ timeout và mở thêm kết nối sẽ làm cạn file descriptor/socket pool mà không giải quyết được tình trạng phản hồi bị treo."
+        correctAnswerId: A
+      - index: 2
+        question: "Chính sách retry nào phù hợp nhất cho HTTP client gọi dịch vụ bên ngoài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry GET khi lỗi tạm thời với số lần giới hạn."
+            explanation: "Đúng vì GET có tính safe và idempotent nên thử lại với số lần tối đa xác định khi gặp lỗi nhất thời (như `503`, `429`, lỗi mạng tạm thời) giúp tăng độ tin cậy mà không gây tác dụng phụ."
+          - id: B
+            answer: "Retry liên tục với response `400 Bad Request`."
+            explanation: "Sai vì `400` báo lỗi dữ liệu/cú pháp request không hợp lệ từ client; gửi lại y nguyên sẽ luôn nhận cùng lỗi và lãng phí tài nguyên."
+          - id: C
+            answer: "Retry mọi `401` mà không sửa thông tin xác thực."
+            explanation: "Sai vì nếu không làm mới access token hoặc cập nhật thông tin đăng nhập, retry cùng một request `401` sẽ tiếp tục bị từ chối."
+          - id: D
+            answer: "Retry mọi POST bất kể khả năng ghi dữ liệu trùng."
+            explanation: "Sai vì POST không mặc định idempotent; tự động retry mọi POST khi chưa có idempotency key dễ tạo bản ghi hoặc giao dịch trùng lặp."
+        correctAnswerId: A
+      - index: 3
+        question: "Exponential backoff kèm jitter nhằm cải thiện điều gì khi retry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi tất cả retry cùng lúc khi server bị quá tải."
+            explanation: "Sai vì dồn mọi lần thử lại vào cùng thời điểm gây ra hiệu ứng bầy đàn (thundering herd), làm server đang suy yếu sập nặng hơn."
+          - id: B
+            answer: "Giảm thời gian chờ sau mỗi lần server lỗi."
+            explanation: "Sai vì exponential backoff tăng thời gian chờ theo cấp số nhân giữa các lần lỗi liên tiếp thay vì rút ngắn lại."
+          - id: C
+            answer: "Tăng thời gian chờ và phân tán thời điểm thử lại."
+            explanation: "Đúng vì tăng dần độ trễ theo lũy thừa giúp server có thời gian hồi phục, còn yếu tố ngẫu nhiên (jitter) trải đều các lượt retry tránh đồng bộ dồn tải cùng lúc."
+          - id: D
+            answer: "Giữ khoảng chờ cố định cho toàn bộ client."
+            explanation: "Sai vì khoảng chờ cố định không giảm nhịp gọi khi lỗi kéo dài và dễ khiến các client bị lỗi cùng lúc tiếp tục đồng bộ đánh vào server."
+        correctAnswerId: C
+      - index: 4
+        question: "Với server hỗ trợ idempotency key, khi retry POST tạo đơn hàng do mất response, cơ chế nào giảm tạo trùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ idempotency key giống nhau giữa các lần retry."
+            explanation: "Đúng vì sử dụng cùng một idempotency key cho mọi lần thử lại của cùng một nghiệp vụ giúp server nhận ra yêu cầu trùng và trả về kết quả đã xử lý trước đó thay vì tạo đơn mới."
+          - id: B
+            answer: "Đổi idempotency key ở mỗi lần gửi lại POST."
+            explanation: "Sai vì đổi khóa mới ở mỗi lần retry khiến server coi đó là một yêu cầu tạo đơn hàng hoàn toàn khác và tạo ra nhiều đơn trùng nhau."
+          - id: C
+            answer: "Dùng timestamp mới thay cho cùng request ID."
+            explanation: "Sai vì timestamp thay đổi theo từng lần gửi lại sẽ không tạo ra một định danh ổn định để server khử trùng lặp."
+          - id: D
+            answer: "Bỏ khóa request để server coi mỗi retry là mới."
+            explanation: "Sai vì bỏ khóa idempotency làm mất hoàn toàn cơ chế bảo vệ chống tạo trùng phía server khi mạng gặp sự cố."
+        correctAnswerId: A
+      - index: 5
+        question: "Header `Retry-After` trong response `429` thường dùng để chỉ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn thời gian client có thể đọc body."
+            explanation: "Sai vì `Retry-After` hướng dẫn thời điểm gửi request tiếp theo sau khi bị giới hạn tốc độ, không phải timeout đọc body của response hiện tại."
+          - id: B
+            answer: "Khoảng chờ hoặc thời điểm nên thử request lại."
+            explanation: "Đúng vì theo RFC 9110, `Retry-After` cho biết số giây cần chờ hoặc một HTTP-date cụ thể trước khi client nên gửi lại yêu cầu."
+          - id: C
+            answer: "Thời gian server đã xử lý request trước đó."
+            explanation: "Sai vì thời gian xử lý phía server thường được biểu diễn qua các header đo lường như `Server-Timing`, không phải `Retry-After`."
+          - id: D
+            answer: "Thời gian hết hạn TLS của kết nối client."
+            explanation: "Sai vì thời hạn chứng chỉ hoặc phiên TLS không được truyền bằng HTTP response header `Retry-After`."
+        correctAnswerId: B
+      - index: 6
+        question: "Với JDK `HttpClient` và `BodyHandlers.ofInputStream()`, khi chỉ đọc một phần body, client nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ tham chiếu `HttpResponse` rồi để GC thu hồi stream."
+            explanation: "Sai vì việc chờ Garbage Collector không bảo đảm giải phóng kịp thời tài nguyên mạng/luồng dữ liệu bên dưới, dễ gây rò rỉ hoặc treo kết nối."
+          - id: B
+            answer: "Đóng `InputStream` nếu không đọc tiếp để giải phóng tài nguyên."
+            explanation: "Đúng vì theo tài liệu JDK `BodyHandlers.ofInputStream()`, nếu không đọc đến EOF thì caller bắt buộc phải gọi `close()` (ví dụ qua `try-with-resources`) để đóng/hủy luồng và giải phóng tài nguyên kết nối."
+          - id: C
+            answer: "Gửi request kế tiếp để client tự đóng stream đang mở."
+            explanation: "Sai vì một request mới không tự động đóng `InputStream` của response trước đó mà caller vẫn đang giữ."
+          - id: D
+            answer: "Tăng request timeout để stream hiện tại tự được giải phóng."
+            explanation: "Sai vì tăng request timeout chỉ kéo dài thời gian chờ chứ không thay thế việc đóng `InputStream` tường minh."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Spring WebClient/RestClient, quan sát và kiểm thử tình huống bất thường"
+    questions:
+      - index: 0
+        question: "Đặc điểm nào đúng với Spring `WebClient`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hỗ trợ chuỗi xử lý HTTP theo kiểu reactive."
+            explanation: "Đúng vì `WebClient` trong Spring WebFlux được thiết kế theo mô hình non-blocking reactive, trả về `Mono`/`Flux` để ghép nối bất đồng bộ và xử lý luồng dữ liệu hiệu quả."
+          - id: B
+            answer: "Luôn dùng một thread riêng cho mỗi response."
+            explanation: "Sai vì `WebClient` thường chạy trên mô hình event-loop (như Reactor Netty) với số lượng thread ít và tái sử dụng cho nhiều kết nối thay vì cấp một thread riêng cho mỗi response."
+          - id: C
+            answer: "Bắt buộc gọi `.block()` trên mọi request."
+            explanation: "Sai vì trong ứng dụng reactive WebFlux, gọi `.block()` trên thread event-loop còn bị cấm/gây lỗi; `.block()` chỉ là lựa chọn cầu nối khi dùng ở mã đồng bộ."
+          - id: D
+            answer: "Chỉ hỗ trợ GET, không gửi body với POST."
+            explanation: "Sai vì `WebClient` hỗ trợ đầy đủ mọi phương thức HTTP (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, ...) cùng khả năng truyền request body qua `.bodyValue(...)` hoặc `.body(...)`."
+        correctAnswerId: A
+      - index: 1
+        question: "Spring `RestClient` phù hợp nhất với kiểu lập trình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP server dùng công bố REST endpoint."
+            explanation: "Sai vì công bố REST endpoint phía server là nhiệm vụ của `@RestController` trong Spring MVC hoặc router functions, còn `RestClient` là HTTP client."
+          - id: B
+            answer: "Reactive client chỉ trả về `Mono` và `Flux`."
+            explanation: "Sai vì reactive client trả về `Mono`/`Flux` là `WebClient` trong Spring WebFlux, còn `RestClient` thuộc Spring Framework 6.1 dành cho luồng đồng bộ."
+          - id: C
+            answer: "HTTP client fluent với cách gọi đồng bộ."
+            explanation: "Đúng vì `RestClient` cung cấp API dạng fluent hiện đại tương tự `WebClient` (như `.get().uri(...).retrieve().body(...)`) nhưng thực thi theo mô hình blocking đồng bộ cho ứng dụng Spring MVC/Servlet."
+          - id: D
+            answer: "API gRPC chạy trên HTTP/2 trong Spring."
+            explanation: "Sai vì `RestClient` được thiết kế cho giao tiếp HTTP/REST truyền thống chứ không phải thư viện sinh stub gRPC."
+        correctAnswerId: C
+      - index: 2
+        question: "Với Spring `WebClient.retrieve()`, cách tùy chỉnh xử lý HTTP error là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `.uri()` để đổi status lỗi thành `200`."
+            explanation: "Sai vì `.uri(...)` chỉ xác định đường dẫn URI đích của request chứ không can thiệp vào mã trạng thái phản hồi."
+          - id: B
+            answer: "Gọi `.accept()` để bỏ qua mọi status lỗi."
+            explanation: "Sai vì `.accept(...)` chỉ thiết lập HTTP header `Accept` gửi lên server, không thay đổi hành vi xử lý lỗi của `retrieve()`."
+          - id: C
+            answer: "Gọi `.bodyToMono()` để retry mọi response 5xx."
+            explanation: "Sai vì `.bodyToMono(...)` giải mã response body thành `Mono<T>`, còn cơ chế retry dùng toán tử Reactor như `.retryWhen(...)` chứ không tự kích hoạt chỉ bằng `bodyToMono`."
+          - id: D
+            answer: "Gọi `.onStatus(...)` để ánh xạ response lỗi."
+            explanation: "Đúng vì trên `ResponseSpec` của `retrieve()`, `.onStatus(predicate, handler)` cho phép bắt các mã `4xx`/`5xx`, đọc `ClientResponse` và trả về ngoại lệ nghiệp vụ tùy chỉnh thay cho `WebClientResponseException` mặc định."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi cần liên kết log HTTP client qua nhiều dịch vụ và phân tích độ trễ, bộ thông tin nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi method, status, endpoint đã lọc và số kết nối pool."
+            explanation: "Sai vì thiếu độ trễ (latency) và trace ID thì không thể đo thời gian phản hồi từng lượt gọi hay ghép nối log xuyên qua nhiều dịch vụ."
+          - id: B
+            answer: "Ghi method, trace ID, kích thước response và tên host."
+            explanation: "Sai vì thiếu mã status và thời gian xử lý (latency) khiến khó phân biệt ngay yêu cầu thành công/lỗi và điểm nghẽn độ trễ."
+          - id: C
+            answer: "Ghi status, độ trễ, kích thước response và địa chỉ IP."
+            explanation: "Sai vì thiếu trace ID (hoặc correlation ID) nên không thể liên kết chuỗi gọi giữa nhiều dịch vụ trong hệ thống phân tán."
+          - id: D
+            answer: "Ghi method, status, độ trễ và trace ID của request."
+            explanation: "Đúng vì bộ bốn thông tin này cho phép vừa theo dõi hành vi từng lời gọi HTTP (`method`, `status`), phân tích hiệu năng (`độ trễ`), vừa đối chiếu toàn bộ luồng xuyên dịch vụ qua `trace ID`."
+        correctAnswerId: D
+      - index: 4
+        question: "Để kiểm thử timeout của HTTP client mà không phụ thuộc mạng thật, làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giả lập server trả HTTP 408 ngay rồi kiểm tra xử lý status."
+            explanation: "Sai vì trả HTTP `408` ngay lập tức chỉ kiểm thử nhánh đọc mã trạng thái `408`, không kích hoạt cơ chế ngắt kết nối/timeout phía client khi server im lặng quá hạn."
+          - id: B
+            answer: "Giả lập server trả HTTP 504 ngay rồi kiểm tra retry."
+            explanation: "Sai vì phản hồi `504` tức thời vẫn hoàn tất quá trình nhận HTTP response trước ngưỡng timeout của client nên không kiểm thử được bộ đếm timeout cục bộ."
+          - id: C
+            answer: "Giả lập server trì hoãn phản hồi quá ngưỡng chờ của client."
+            explanation: "Đúng vì dùng mock HTTP server cục bộ (như `MockWebServer` hoặc WireMock) trì hoãn gửi header/body lâu hơn `timeout` đã cấu hình sẽ kích hoạt đúng lỗi timeout thật của client mà không phụ thuộc mạng ngoài."
+          - id: D
+            answer: "Giả lập server ngắt kết nối ngay rồi kiểm tra lỗi I/O."
+            explanation: "Sai vì đóng kết nối ngay lập tức gây ra lỗi reset/EOF (`IOException`), khác với kịch bản server giữ kết nối nhưng chậm phản hồi gây timeout."
+        correctAnswerId: C
+      - index: 5
+        question: "Để quan sát retry gây tăng tải cho dịch vụ bên ngoài, bộ metrics nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo throughput mạng và mức CPU phía client."
+            explanation: "Sai vì CPU và băng thông mạng phía client không tách bạch được bao nhiêu lưu lượng phát sinh là do retry hay do lỗi từ dịch vụ ngoài."
+          - id: B
+            answer: "Đo độ trễ, lỗi, timeout và số lượt retry."
+            explanation: "Đúng vì theo dõi đồng thời độ trễ, tỷ lệ lỗi, số lần timeout và bộ đếm số lượt retry cho thấy trực tiếp sự khuếch đại lưu lượng do retry gây ra và tác động lên thời gian phản hồi."
+          - id: C
+            answer: "Đo kích thước connection pool và dung lượng body."
+            explanation: "Sai vì kích thước pool và dung lượng body không phản ánh số lần request bị thử lại hoặc tỷ lệ lỗi/timeout."
+          - id: D
+            answer: "Đo tỷ lệ thành công và phân vị p95 của độ trễ."
+            explanation: "Sai vì nếu thiếu bộ đếm số lượt retry và timeout, tỷ lệ thành công cuối cùng có thể vẫn cao nhưng lại che giấu việc client đang gửi lặp nhiều lần gây quá tải phía provider."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi bắt `InterruptedException` từ `HttpClient.send(...)`, xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khôi phục cờ interrupt hoặc chuyển lỗi lên caller."
+            explanation: "Đúng vì theo quy chuẩn concurrency trong Java, khi bắt `InterruptedException` phải gọi `Thread.currentThread().interrupt()` trước khi thoát/bọc lỗi hoặc truyền ngoại lệ lên tầng gọi để không làm mất tín hiệu hủy luồng."
+          - id: B
+            answer: "Chuyển lỗi thành response `200 OK` của server."
+            explanation: "Sai vì `InterruptedException` xảy ra khi luồng gọi bị ngắt cục bộ trước khi hoàn tất HTTP request; giả mạo thành `200 OK` sẽ làm sai lệch hoàn toàn logic nghiệp vụ."
+          - id: C
+            answer: "Nuốt lỗi và tự động retry vô hạn trong thread."
+            explanation: "Sai vì nuốt `InterruptedException` và tiếp tục retry vô hạn sẽ phớt lờ yêu cầu dừng/hủy tác vụ từ thread pool hoặc ứng dụng."
+          - id: D
+            answer: "Xóa cờ interrupt rồi tiếp tục chạy như thường."
+            explanation: "Sai vì Java tự động xóa trạng thái interrupted khi ném `InterruptedException`; nếu không khôi phục cờ hoặc dừng xử lý thì các lớp phía trên không biết luồng đã bị ngắt."
+        correctAnswerId: A

@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Thông điệp SOAP, Namespace và SOAP Fault"
+    questions:
+      - index: 0
+        question: "Trong một thông điệp SOAP, phần tử XML nào đóng vai trò bao ngoài cùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Header bao bọc phần Body và nội dung trả về"
+            explanation: "Sai vì Header là phần tử con tùy chọn nằm bên trong Envelope, không đóng vai trò thẻ gốc bao bọc Body hay toàn bộ thông điệp."
+          - id: B
+            answer: "Body bao bọc Envelope và phần Header"
+            explanation: "Sai vì Body là phần tử con nằm bên trong Envelope (sau Header nếu có), không bao bọc Envelope và Header."
+          - id: C
+            answer: "Envelope bao bọc các thành phần SOAP"
+            explanation: "Đúng vì Envelope là phần tử gốc bắt buộc ở ngoài cùng, chứa Header (tùy chọn) và Body (bắt buộc) của một thông điệp SOAP."
+          - id: D
+            answer: "Fault bao bọc toàn bộ XML của thông điệp"
+            explanation: "Sai vì Fault chỉ xuất hiện khi có lỗi và được đặt bên trong phần tử Body, không bao bọc toàn bộ thông điệp XML."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong SOAP Envelope, phần tử nào là bắt buộc để chứa nội dung xử lý chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Header chứa toàn bộ payload và tham số nghiệp vụ"
+            explanation: "Sai vì Header là thành phần tùy chọn dùng để truyền metadata (xác thực, định tuyến), không phải nơi bắt buộc chứa payload nghiệp vụ."
+          - id: B
+            answer: "Fault chứa mọi yêu cầu gửi đến dịch vụ SOAP"
+            explanation: "Sai vì Fault là phần tử tùy chọn chỉ dùng trong thông điệp báo lỗi bên trong Body, không mang các yêu cầu nghiệp vụ bình thường."
+          - id: C
+            answer: "Body mang payload nghiệp vụ hoặc SOAP Fault"
+            explanation: "Đúng vì Body là phần tử con bắt buộc của Envelope, trực tiếp chứa dữ liệu yêu cầu/phản hồi nghiệp vụ hoặc phần tử Fault khi phát sinh lỗi."
+          - id: D
+            answer: "Detail chứa cả thông điệp gửi và nhận qua SOAP"
+            explanation: "Sai vì Detail (hoặc detail ở SOAP 1.1) chỉ là phần tử con tùy chọn bên trong SOAP Fault để mô tả chi tiết lỗi ứng dụng, không chứa toàn bộ thông điệp."
+        correctAnswerId: C
+      - index: 2
+        question: "SOAP Header thường được dùng nhằm mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quy định schema XSD cho dữ liệu trong SOAP Body"
+            explanation: "Sai vì cấu trúc và ràng buộc dữ liệu của SOAP Body được định nghĩa trong phần types (XSD) của hợp đồng WSDL, không nằm trong SOAP Header."
+          - id: B
+            answer: "Mang metadata cho xác thực và định tuyến"
+            explanation: "Đúng vì SOAP Header được thiết kế để truyền tải thông tin mở rộng cấp hạ tầng hoặc trung gian như token WS-Security, định tuyến WS-Addressing hay correlation ID."
+          - id: C
+            answer: "Thay thế toàn bộ phần payload trong SOAP Body"
+            explanation: "Sai vì Header bổ sung ngữ cảnh điều khiển cho thông điệp chứ không thay thế phần payload nghiệp vụ vốn nằm trong SOAP Body bắt buộc."
+          - id: D
+            answer: "Chứa địa chỉ vật lý của endpoint trong WSDL"
+            explanation: "Sai vì địa chỉ endpoint vật lý được khai báo ở phần tử port thuộc mục service trong tài liệu WSDL, không phải mục đích của SOAP Header."
+        correctAnswerId: B
+      - index: 3
+        question: "Giữa SOAP 1.1 và SOAP 1.2, nhận định nào đúng về namespace của Envelope?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi phiên bản định nghĩa một namespace Envelope riêng"
+            explanation: "Đúng vì SOAP 1.1 dùng namespace http://schemas.xmlsoap.org/soap/envelope/ còn SOAP 1.2 dùng http://www.w3.org/2003/05/soap-envelope để phân biệt phiên bản giao thức."
+          - id: B
+            answer: "Cả hai phiên bản chia sẻ một namespace Envelope duy nhất"
+            explanation: "Sai vì hai phiên bản có đặc tả cấu trúc Fault và quy tắc xử lý khác nhau nên sử dụng hai namespace URI tách biệt."
+          - id: C
+            answer: "Chỉ phần Header có namespace riêng theo mỗi phiên bản"
+            explanation: "Sai vì toàn bộ phần tử cốt lõi của SOAP gồm Envelope, Header, Body và Fault đều thuộc namespace riêng của SOAP 1.1 hoặc SOAP 1.2."
+          - id: D
+            answer: "Namespace Envelope được lấy từ tên service trong WSDL"
+            explanation: "Sai vì namespace của SOAP Envelope được cố định theo chuẩn W3C SOAP, hoàn toàn độc lập với targetNamespace hay tên service trong WSDL."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong XML có namespace, hai phần tử được nhận diện theo yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cặp tiền tố namespace và local name của phần tử"
+            explanation: "Sai vì tiền tố (prefix) chỉ là bí danh cục bộ trỏ tới namespace URI; hai tài liệu dùng prefix khác nhau nhưng trỏ về cùng URI vẫn biểu diễn cùng một phần tử."
+          - id: B
+            answer: "Cặp namespace URI và local name của phần tử"
+            explanation: "Đúng vì theo chuẩn XML Namespaces, danh tính đầy đủ sau khi phân giải của phần tử được xác định bởi cặp (namespace URI, local name)."
+          - id: C
+            answer: "Cặp namespace URI và tiền tố được dùng trong XML"
+            explanation: "Sai vì thiếu local name thì không biết tên cụ thể của phần tử, trong khi tiền tố lại không mang ý nghĩa định danh sau khi phân giải namespace."
+          - id: D
+            answer: "Cặp local name và đường dẫn xuất hiện trong XML"
+            explanation: "Sai vì đường dẫn chỉ phản ánh vị trí phân cấp trong cây XML chứ không thay thế namespace URI để phân biệt phần tử giữa các lược đồ khác nhau."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi dịch vụ SOAP trả về lỗi theo chuẩn giao thức, SOAP Fault được đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong phần Header của thông điệp SOAP phản hồi"
+            explanation: "Sai vì Header dùng để chứa metadata mở rộng; theo chuẩn SOAP, thông tin lỗi giao thức và ứng dụng không đặt trong Header."
+          - id: B
+            answer: "Trong phần types của hợp đồng WSDL dịch vụ"
+            explanation: "Sai vì types là phần khai báo lược đồ XSD trong tệp hợp đồng tĩnh WSDL, không phải thông điệp SOAP phản hồi tại runtime."
+          - id: C
+            answer: "Trong phần binding của hợp đồng WSDL dịch vụ"
+            explanation: "Sai vì binding trong WSDL chỉ mô tả ánh xạ giao thức và định dạng cho các operation, không chứa nội dung phản hồi lỗi runtime."
+          - id: D
+            answer: "Trong phần Body của thông điệp SOAP phản hồi"
+            explanation: "Đúng vì đặc tả SOAP 1.1 và SOAP 1.2 quy định phần tử Fault phải nằm bên trong SOAP Body của thông điệp phản hồi khi xảy ra lỗi."
+        correctAnswerId: D
+      - index: 6
+        question: "Với SOAP 1.1, cặp trường Fault nào mô tả mã lỗi và lý do lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "faultcode và faultstring trong SOAP Fault"
+            explanation: "Đúng vì chuẩn SOAP 1.1 định nghĩa phần tử faultcode để phân loại mã lỗi (như Client, Server) và faultstring để mô tả lý do lỗi dạng văn bản."
+          - id: B
+            answer: "Code cùng Reason trong phần tử Fault"
+            explanation: "Sai vì Code và Reason là cấu trúc phần tử Fault của chuẩn SOAP 1.2, không dùng trong SOAP 1.1."
+          - id: C
+            answer: "MessageID cùng Action trong phần tử Fault"
+            explanation: "Sai vì MessageID và Action là các phần tử thuộc chuẩn WS-Addressing nằm trong SOAP Header, không phải trường mô tả lỗi của SOAP Fault."
+          - id: D
+            answer: "status cùng description trong phần tử Fault"
+            explanation: "Sai vì đặc tả SOAP 1.1 không định nghĩa cặp phần tử tên status và description trong cấu trúc SOAP Fault."
+        correctAnswerId: A
+      - index: 7
+        question: "Với SOAP 1.2, cặp thành phần nào thể hiện mã lỗi và lý do lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "faultcode và faultstring thuộc SOAP Fault"
+            explanation: "Sai vì faultcode và faultstring là tên phần tử dùng trong chuẩn SOAP 1.1, đã được thay đổi ở phiên bản SOAP 1.2."
+          - id: B
+            answer: "Action và ReplyTo thuộc nội dung SOAP Fault"
+            explanation: "Sai vì Action và ReplyTo thuộc đặc tả WS-Addressing đặt trong SOAP Header để định tuyến, không nằm trong cấu trúc lỗi của SOAP Fault."
+          - id: C
+            answer: "Code và Reason trong phần tử SOAP Fault"
+            explanation: "Đúng vì SOAP 1.2 sử dụng phần tử Code (chứa Value và Subcode tùy chọn) cho mã lỗi cùng phần tử Reason (chứa Text theo ngôn ngữ) cho lý do lỗi."
+          - id: D
+            answer: "status và description thuộc SOAP Fault"
+            explanation: "Sai vì chuẩn SOAP 1.2 không quy định hai thẻ status và description bên trong phần tử Fault."
+        correctAnswerId: C
+      - index: 8
+        question: "Trong SOAP 1.2, Fault Code mang giá trị Sender thường báo hiệu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bên nhận tạm thời không thể xử lý yêu cầu hợp lệ"
+            explanation: "Sai vì tình huống bên nhận gặp sự cố nội bộ hoặc tạm thời không xử lý được yêu cầu hợp lệ tương ứng với mã Receiver, không phải Sender."
+          - id: B
+            answer: "Thông điệp gửi đến có vấn đề cần phía gửi xử lý"
+            explanation: "Đúng vì mã Sender (tương đương Client ở SOAP 1.1) chỉ ra yêu cầu gửi lên sai định dạng, thiếu dữ liệu hoặc vi phạm điều kiện đầu vào nên phía gửi cần điều chỉnh."
+          - id: C
+            answer: "Đường truyền đã mã hóa sai chứng chỉ của máy chủ"
+            explanation: "Sai vì lỗi chứng chỉ TLS xảy ra ở tầng kết nối truyền tải trước khi xử lý thông điệp SOAP, không phải ngữ nghĩa của mã Sender."
+          - id: D
+            answer: "Endpoint đã nhận phản hồi sau khi hết thời gian chờ"
+            explanation: "Sai vì hết thời gian chờ (timeout) là lỗi ở phía kết nối của client hoặc trạm trung gian, không phải mã Fault Sender do endpoint trả về."
+        correctAnswerId: B
+      - index: 9
+        question: "Khi gửi SOAP 1.2 qua HTTP, Content-Type thường dùng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "text/xml cho thông điệp SOAP 1.2"
+            explanation: "Sai vì text/xml là Content-Type đặc trưng của SOAP 1.1 trên HTTP, còn SOAP 1.2 đã định nghĩa media type riêng."
+          - id: B
+            answer: "application/json cho thông điệp SOAP 1.2"
+            explanation: "Sai vì application/json dùng cho payload định dạng JSON, trong khi thông điệp SOAP luôn dùng định dạng XML."
+          - id: C
+            answer: "application/soap+xml cho thông điệp SOAP 1.2"
+            explanation: "Đúng vì đặc tả SOAP 1.2 HTTP Binding và RFC 3902 quy định dùng media type application/soap+xml (có thể kèm tham số action)."
+          - id: D
+            answer: "application/wsdl+xml cho thông điệp SOAP 1.2"
+            explanation: "Sai vì application/wsdl+xml là media type dùng cho tài liệu mô tả hợp đồng WSDL, không dùng để gửi thông điệp SOAP runtime."
+        correctAnswerId: C
+      - index: 10
+        question: "Trong SOAP 1.1 trên HTTP, header SOAPAction chủ yếu cung cấp thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ý định của lời gọi SOAP đối với bên nhận HTTP"
+            explanation: "Đúng vì header HTTP SOAPAction trong SOAP 1.1 cho máy chủ hoặc thiết bị trung gian biết ý định operation được gọi mà chưa cần phân tích toàn bộ XML Body."
+          - id: B
+            answer: "Phiên bản của XSD dùng để kiểm tra payload XML"
+            explanation: "Sai vì SOAPAction chỉ là một chuỗi URI định danh thao tác, không chứa thông tin phiên bản của lược đồ XSD."
+          - id: C
+            answer: "Địa chỉ schema dùng để giải mã SOAP Envelope"
+            explanation: "Sai vì SOAPAction không cung cấp đường dẫn tải schema XSD; cấu trúc Envelope do namespace SOAP quy định."
+          - id: D
+            answer: "Tên chứng chỉ dùng để xác thực kết nối TLS"
+            explanation: "Sai vì chứng chỉ xác thực kết nối TLS được trao đổi ở tầng bắt tay TLS, không liên quan đến header HTTP SOAPAction."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Hợp đồng WSDL 1.1, XML Schema (XSD) và Document/Literal"
+    questions:
+      - index: 0
+        question: "Trong WSDL 1.1, thành phần types có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liệt kê địa chỉ endpoint đang triển khai dịch vụ"
+            explanation: "Sai vì địa chỉ endpoint triển khai thực tế được khai báo trong thành phần service và port, không nằm trong types."
+          - id: B
+            answer: "Gắn mỗi thao tác trừu tượng với một địa chỉ HTTP"
+            explanation: "Sai vì việc gắn thao tác với giao thức và địa chỉ cụ thể là sự kết hợp của binding và service/port, không phải vai trò của types."
+          - id: C
+            answer: "Khai báo operation cùng các message vào và ra"
+            explanation: "Sai vì việc khai báo operation cùng các message input/output/fault thuộc trách nhiệm của portType."
+          - id: D
+            answer: "Khai báo kiểu dữ liệu dùng trong các thông điệp"
+            explanation: "Đúng vì phần tử types trong WSDL 1.1 chứa hoặc import các lược đồ kiểu dữ liệu (chủ yếu là XML Schema - XSD) cho các thông điệp trao đổi."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong WSDL 1.1, thành phần message chủ yếu biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nội dung dữ liệu trừu tượng trao đổi qua operation"
+            explanation: "Đúng vì mỗi message trong WSDL 1.1 mô tả cấu trúc dữ liệu trừu tượng (gồm một hoặc nhiều part gắn với kiểu/element trong types) dùng làm đầu vào, đầu ra hoặc fault cho operation."
+          - id: B
+            answer: "Địa chỉ máy chủ thực tế phục vụ HTTP request"
+            explanation: "Sai vì địa chỉ máy chủ thực tế được khai báo bằng phần tử soap:address bên trong port của service, không phải trong message."
+          - id: C
+            answer: "Danh sách phương thức Java được triển khai ở server"
+            explanation: "Sai vì WSDL là hợp đồng dịch vụ độc lập ngôn ngữ lập trình, không liệt kê các lớp hay phương thức Java phía server."
+          - id: D
+            answer: "Chính sách ký số thông điệp theo WS-Security"
+            explanation: "Sai vì các yêu cầu ký số WS-Security được mô tả bằng WS-Policy gắn với WSDL chứ không biểu diễn bằng thẻ message."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong WSDL 1.1, portType dùng để khai báo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các endpoint cụ thể và chứng chỉ TLS cần dùng"
+            explanation: "Sai vì endpoint cụ thể được đặt trong service/port, còn chứng chỉ TLS không được khai báo trong portType."
+          - id: B
+            answer: "Các operation trừu tượng và thông điệp vào ra"
+            explanation: "Đúng vì portType đóng vai trò như một giao diện trừu tượng, liệt kê tập các operation cùng các message input, output và fault tương ứng."
+          - id: C
+            answer: "Các lược đồ dữ liệu và ràng buộc XML Schema"
+            explanation: "Sai vì các lược đồ dữ liệu và ràng buộc XML Schema được định nghĩa hoặc import bên trong phần types của WSDL."
+          - id: D
+            answer: "Các thiết lập thời gian chờ khi kết nối mạng"
+            explanation: "Sai vì WSDL là tài liệu mô tả hợp đồng dịch vụ, không chứa tham số cấu hình runtime như timeout kết nối mạng."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong WSDL 1.1, binding bổ sung thông tin nào cho portType?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cách kết nối các kiểu XSD với kiểu dữ liệu Java"
+            explanation: "Sai vì việc ánh xạ giữa kiểu XSD và lớp Java do công cụ binding dữ liệu (như JAXB) thực hiện, không phải nội dung của wsdl:binding."
+          - id: B
+            answer: "Cách kiểm tra các bước xác thực người sử dụng"
+            explanation: "Sai vì wsdl:binding quy định định dạng thông điệp và giao thức truyền chứ không mô tả quy trình nghiệp vụ xác thực người dùng."
+          - id: C
+            answer: "Cách ánh xạ operation vào giao thức và định dạng"
+            explanation: "Đúng vì binding gắn portType trừu tượng với một giao thức cụ thể (như SOAP over HTTP), kiểu đóng gói (document/rpc), mã hóa (literal) và soapAction."
+          - id: D
+            answer: "Cách định tuyến mỗi yêu cầu tới máy chủ dự phòng"
+            explanation: "Sai vì định tuyến dự phòng (failover) thuộc cấu hình hạ tầng mạng hoặc phía client, không phải thông tin do wsdl:binding quy định."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong WSDL 1.1, thành phần service mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một tập hợp kiểu dữ liệu XML dùng trong request"
+            explanation: "Sai vì tập hợp kiểu dữ liệu XML được khai báo trong phần types của WSDL, không nằm trong phần tử service."
+          - id: B
+            answer: "Một tập hợp lớp Java để xử lý SOAP Envelope"
+            explanation: "Sai vì WSDL mô tả hợp đồng giao tiếp bằng XML và không quy định tập hợp lớp Java cài đặt ở phía ứng dụng."
+          - id: C
+            answer: "Một tập hợp port cho các endpoint của dịch vụ"
+            explanation: "Đúng vì phần tử service gom nhóm các phần tử port liên quan, cung cấp danh sách endpoint cụ thể để client kết nối tới dịch vụ."
+          - id: D
+            answer: "Một tập hợp tài khoản cần quyền truy cập endpoint"
+            explanation: "Sai vì WSDL không lưu danh sách tài khoản hay thông tin cấp quyền truy cập dịch vụ."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong WSDL 1.1, port kết hợp những thông tin chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một message trừu tượng và schema cho dữ liệu trả về"
+            explanation: "Sai vì mối liên kết giữa message và schema dữ liệu nằm ở phần message và types, không phải ở port."
+          - id: B
+            answer: "Một kiểu dữ liệu và chính sách bảo mật của dịch vụ"
+            explanation: "Sai vì port không ghép nối kiểu dữ liệu XSD với chính sách bảo mật mà gắn kết binding với địa chỉ mạng."
+          - id: C
+            answer: "Một operation trừu tượng và mã lỗi phía server"
+            explanation: "Sai vì operation trừu tượng thuộc về portType, không đi kèm mã lỗi phía server trong phần tử port."
+          - id: D
+            answer: "Một binding cụ thể và địa chỉ endpoint của dịch vụ"
+            explanation: "Đúng vì mỗi phần tử port trong WSDL 1.1 tham chiếu tới một binding xác định và cung cấp địa chỉ endpoint vật lý (như URL qua soap:address)."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong XML Schema, xsd:sequence quy định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền có mặt của phần tử trong một thông điệp SOAP"
+            explanation: "Sai vì việc phần tử có bắt buộc hay tùy chọn được điều chỉnh qua minOccurs và maxOccurs, còn xsd:sequence quy định thứ tự."
+          - id: B
+            answer: "Tên namespace mặc định cho mọi thuộc tính XML"
+            explanation: "Sai vì namespace cho các thành phần schema được khai báo qua targetNamespace và attributeFormDefault, không phải xsd:sequence."
+          - id: C
+            answer: "Cách ánh xạ thuộc tính XML sang annotation của Java"
+            explanation: "Sai vì xsd:sequence là cấu trúc của đặc tả W3C XML Schema, không quy định trực tiếp annotation của ngôn ngữ Java."
+          - id: D
+            answer: "Thứ tự xuất hiện của các phần tử con được khai báo"
+            explanation: "Đúng vì xsd:sequence yêu cầu các phần tử con trong tài liệu XML phải xuất hiện đúng theo trình tự đã khai báo trong schema."
+        correctAnswerId: D
+      - index: 7
+        question: "Trong XSD, minOccurs=\"0\" có ý nghĩa gì đối với một phần tử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép phần tử vắng mặt trong cấu trúc hợp lệ"
+            explanation: "Đúng vì giá trị mặc định của minOccurs là 1; đặt minOccurs=\"0\" biến phần tử thành tùy chọn nên có thể không xuất hiện trong XML mà vẫn hợp lệ theo XSD."
+          - id: B
+            answer: "Bắt buộc phần tử xuất hiện ít nhất một lần"
+            explanation: "Sai vì yêu cầu xuất hiện ít nhất một lần tương ứng với minOccurs=\"1\", ngược lại với minOccurs=\"0\"."
+          - id: C
+            answer: "Cho phép phần tử nhận giá trị null qua xsi:nil"
+            explanation: "Sai vì biểu diễn giá trị nil tường minh khi thẻ vẫn hiện diện là tác dụng của nillable=\"true\", khác với việc vắng mặt phần tử."
+          - id: D
+            answer: "Bắt buộc phần tử xuất hiện đúng hai lần trong XML"
+            explanation: "Sai vì bắt buộc xuất hiện đúng hai lần cần cấu hình minOccurs=\"2\" và maxOccurs=\"2\"."
+        correctAnswerId: A
+      - index: 8
+        question: "Trong XSD, maxOccurs=\"unbounded\" tác động như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép phần tử vắng mặt dù minOccurs bằng một"
+            explanation: "Sai vì điều kiện xuất hiện tối thiểu vẫn do minOccurs quyết định; nếu minOccurs=\"1\" thì phần tử vẫn bắt buộc có ít nhất một lần."
+          - id: B
+            answer: "Cho phép phần tử chứa mọi kiểu dữ liệu bất kỳ"
+            explanation: "Sai vì maxOccurs chỉ điều chỉnh số lần lặp lại chứ không nới lỏng ràng buộc kiểu dữ liệu của phần tử."
+          - id: C
+            answer: "Cho phép phần tử lặp lại mà không đặt giới hạn trên"
+            explanation: "Đúng vì maxOccurs=\"unbounded\" cho phép phần tử xuất hiện nhiều lần không giới hạn số lượng tối đa trong XML instance."
+          - id: D
+            answer: "Cho phép phần tử bỏ qua mọi ràng buộc về namespace"
+            explanation: "Sai vì phần tử lặp lại vẫn phải tuân thủ đúng namespace theo targetNamespace và elementFormDefault của XSD."
+        correctAnswerId: C
+      - index: 9
+        question: "Trong XSD, nillable=\"true\" cho phép XML biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phần tử hiện diện với giá trị nil qua xsi:nil"
+            explanation: "Đúng vì nillable=\"true\" cho phép phần tử vẫn xuất hiện dưới dạng thẻ rỗng kèm thuộc tính xsi:nil=\"true\" để biểu thị giá trị null mà vẫn hợp lệ theo kiểu XSD."
+          - id: B
+            answer: "Phần tử không xuất hiện mà không cần minOccurs"
+            explanation: "Sai vì việc bỏ hoàn toàn phần tử khỏi XML do minOccurs=\"0\" quy định; nillable=\"true\" áp dụng khi phần tử vẫn có mặt."
+          - id: C
+            answer: "Phần tử được phép lặp không giới hạn trong XML"
+            explanation: "Sai vì số lần lặp không giới hạn được cấu hình bằng thuộc tính maxOccurs=\"unbounded\", không phải nillable."
+          - id: D
+            answer: "Phần tử được phép đổi namespace khi trao đổi"
+            explanation: "Sai vì nillable không làm thay đổi quy tắc kiểm tra namespace của phần tử trong tài liệu XML."
+        correctAnswerId: A
+      - index: 10
+        question: "Hai XML `<Order xmlns=\"urn:shop\"/>` và `<s:Order xmlns:s=\"urn:shop\"/>` có cùng tên phần tử vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Prefix rỗng được coi là local name của phần tử"
+            explanation: "Sai vì local name của cả hai phần tử đều là Order; ở ví dụ đầu phần tử dùng default namespace chứ không biến prefix rỗng thành local name."
+          - id: B
+            answer: "Cùng namespace URI và local name của phần tử"
+            explanation: "Đúng vì ở ví dụ đầu Order kế thừa default namespace urn:shop, còn ví dụ sau prefix s ánh xạ tới urn:shop, nên cả hai đều có cặp (urn:shop, Order)."
+          - id: C
+            answer: "Parser chỉ so local name nếu các prefix khác nhau"
+            explanation: "Sai vì XML parser hỗ trợ namespace luôn đối chiếu cả namespace URI lẫn local name, không bỏ qua URI khi prefix khác nhau."
+          - id: D
+            answer: "Default namespace không ảnh hưởng tới tên phần tử"
+            explanation: "Sai vì khai báo xmlns=\"urn:shop\" gán trực tiếp namespace URI urn:shop cho phần tử không có prefix đó."
+        correctAnswerId: B
+      - index: 11
+        question: "Trong XSD, khi tham chiếu định nghĩa từ một namespace khác, nên dùng khai báo nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "xs:include để sử dụng schema của namespace khác"
+            explanation: "Sai vì xs:include chỉ dùng để gộp các tệp schema có cùng targetNamespace (hoặc schema không có namespace), sẽ báo lỗi nếu khác namespace."
+          - id: B
+            answer: "xs:import để sử dụng schema của namespace khác"
+            explanation: "Đúng vì xs:import cho phép chỉ định thuộc tính namespace khác với targetNamespace hiện tại để tái sử dụng các kiểu và phần tử từ lược đồ ngoài."
+          - id: C
+            answer: "xs:redefine để tạo namespace khác cho phần tử"
+            explanation: "Sai vì xs:redefine chỉ hoạt động trên các tệp schema cùng targetNamespace nhằm chỉnh sửa lại định nghĩa sẵn có."
+          - id: D
+            answer: "xs:override để thay thế định nghĩa từ namespace khác"
+            explanation: "Sai vì xs:override (trong XSD 1.1) chỉ dùng để ghi đè thành phần thuộc cùng targetNamespace, không dùng để nhập định nghĩa từ namespace khác."
+        correctAnswerId: B
+      - index: 12
+        question: "Với kiểu SOAP document/literal, phần Body thường được xây dựng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mang danh sách đối số RPC theo SOAP encoding"
+            explanation: "Sai vì đóng gói tham số gọi hàm theo quy tắc SOAP encoding (Section 5) thuộc kiểu rpc/encoded, không phải document/literal."
+          - id: B
+            answer: "Mang các chuỗi JSON theo cấu trúc schema XML"
+            explanation: "Sai vì thông điệp SOAP sử dụng tài liệu XML hợp lệ bên trong Body chứ không đóng gói chuỗi JSON theo chuẩn document/literal."
+          - id: C
+            answer: "Mang dữ liệu nhị phân không qua cấu trúc XML"
+            explanation: "Sai vì nội dung trong SOAP Body của phong cách document/literal là các phần tử XML tuân theo schema đã định nghĩa, không phải luồng byte thô."
+          - id: D
+            answer: "Mang các phần tử XML theo schema đã công bố"
+            explanation: "Đúng vì trong document/literal, nội dung SOAP Body là tài liệu XML tuân thủ trực tiếp định nghĩa XSD trong WSDL types, giúp validate chuẩn xác bằng XML Schema."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Thiết kế Contract-First, Spring-WS, Apache CXF và tiến hóa hợp đồng"
+    questions:
+      - index: 0
+        question: "Trong cách tiếp cận contract-first, bước nào nên được thực hiện đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thiết kế WSDL/XSD trước khi triển khai Java"
+            explanation: "Đúng vì contract-first lấy hợp đồng XML (WSDL và XSD) làm nguồn chân lý đầu tiên để thống nhất giao diện dữ liệu giữa các bên trước khi viết hoặc sinh mã Java."
+          - id: B
+            answer: "Sinh WSDL từ lớp Java sau khi đóng gói ứng dụng"
+            explanation: "Sai vì sinh WSDL từ mã Java đã viết là mô hình contract-last (code-first), làm hợp đồng bị phụ thuộc vào chi tiết cài đặt Java."
+          - id: C
+            answer: "Sinh XSD từ lớp JAXB trước rồi mới soạn WSDL"
+            explanation: "Sai vì xuất phát từ các lớp Java JAXB để sinh XSD vẫn thuộc cách làm code-first, không phải thiết kế hợp đồng XSD/WSDL trước."
+          - id: D
+            answer: "Tạo Java DTO trước rồi công bố WSDL từ runtime"
+            explanation: "Sai vì để framework tự sinh và công bố WSDL từ DTO lúc chạy là cách tiếp cận code-first, dễ gây lệch hợp đồng khi thay đổi lớp Java."
+        correctAnswerId: A
+      - index: 1
+        question: "Với Apache CXF, công cụ wsdl2java thường phục vụ mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sinh WSDL mới từ database đã triển khai"
+            explanation: "Sai vì wsdl2java nhận tệp WSDL làm đầu vào để sinh mã Java, không kết nối hay suy diễn WSDL từ cơ sở dữ liệu."
+          - id: B
+            answer: "Sinh giao diện và kiểu Java dựa trên WSDL"
+            explanation: "Đúng vì wsdl2java phân tích WSDL và XSD đi kèm để sinh ra Service Endpoint Interface (SEI), client proxy và các lớp mô hình dữ liệu JAXB."
+          - id: C
+            answer: "Biên dịch XML Schema thành tệp JavaScript"
+            explanation: "Sai vì wsdl2java tạo mã nguồn Java phục vụ dịch vụ JAX-WS/CXF chứ không tạo mã JavaScript."
+          - id: D
+            answer: "Đóng gói trực tiếp yêu cầu SOAP thành HTTP"
+            explanation: "Sai vì wsdl2java là công cụ sinh mã ở giai đoạn phát triển/build, không phải tầng vận chuyển HTTP lúc runtime."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong Spring Web Services, @PayloadRoot thường chọn handler bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghép HTTP method và URI của endpoint SOAP"
+            explanation: "Sai vì Spring-WS thường tiếp nhận các yêu cầu SOAP POST trên một URI chung nên không định tuyến theo HTTP method và URI như REST."
+          - id: B
+            answer: "Ghép namespace và localPart của payload gốc"
+            explanation: "Đúng vì @PayloadRoot chỉ định namespace và localPart của phần tử XML đầu tiên trong SOAP Body để Spring-WS ánh xạ tới đúng phương thức xử lý trong @Endpoint."
+          - id: C
+            answer: "Ghép tên lớp JAXB và cổng mạng đang lắng nghe"
+            explanation: "Sai vì bộ định tuyến của Spring-WS dựa trên tên phần tử XML (QName) của payload đến, không dựa vào tên lớp Java hay cổng mạng."
+          - id: D
+            answer: "Ghép SOAPAction và địa chỉ IP của người gọi"
+            explanation: "Sai vì định tuyến theo header SOAPAction dùng annotation @SoapAction chứ không dùng @PayloadRoot, và không ghép theo địa chỉ IP client."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong Spring-WS, @RequestPayload trên tham số endpoint có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liên kết tham số với payload XML của request"
+            explanation: "Đúng vì @RequestPayload đánh dấu tham số cần được Spring-WS giải mã (unmarshal qua JAXB hoặc đọc dưới dạng Source/DOM) từ phần tử nội dung trong SOAP Body của request."
+          - id: B
+            answer: "Liên kết tham số với HTTP header Authorization"
+            explanation: "Sai vì HTTP header Authorization thuộc tầng truyền tải HTTP, không được ánh xạ bởi @RequestPayload."
+          - id: C
+            answer: "Liên kết tham số với địa chỉ endpoint trong WSDL"
+            explanation: "Sai vì địa chỉ endpoint trong WSDL là cấu hình xuất bản dịch vụ, không phải dữ liệu đầu vào trong thông điệp SOAP request."
+          - id: D
+            answer: "Liên kết tham số với mã trạng thái của SOAP Fault"
+            explanation: "Sai vì SOAP Fault là phản hồi lỗi trả về cho client, không phải phần tử request đầu vào gắn với @RequestPayload."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong Spring-WS, @ResponsePayload trên phương thức endpoint biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị trả về được ghi vào access log của server"
+            explanation: "Sai vì @ResponsePayload dùng để tạo nội dung thông điệp SOAP trả về cho client chứ không phải cấu hình ghi access log."
+          - id: B
+            answer: "Giá trị trả về được dùng làm payload của response"
+            explanation: "Đúng vì @ResponsePayload báo cho Spring-WS tuần tự hóa (marshal) đối tượng hoặc XML do phương thức trả về để đặt làm nội dung bên trong SOAP Body của response."
+          - id: C
+            answer: "Giá trị trả về được ghi vào HTTP request header"
+            explanation: "Sai vì kết quả của phương thức endpoint được đưa vào phần Body của thông điệp SOAP phản hồi, không ghi vào HTTP request header."
+          - id: D
+            answer: "Giá trị trả về được dùng để sinh tài liệu WSDL"
+            explanation: "Sai vì WSDL trong Spring-WS thường được xuất bản từ tệp XSD/WSDL qua DefaultWsdl11Definition, không lấy từ kết quả runtime của @ResponsePayload."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong Spring-WS, WebServiceTemplate thường được dùng cho nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đăng ký mọi endpoint SOAP vào servlet container"
+            explanation: "Sai vì việc tiếp nhận và điều phối các endpoint SOAP phía server do MessageDispatcherServlet và các bean @Endpoint đảm nhận."
+          - id: B
+            answer: "Gửi yêu cầu SOAP và nhận kết quả từ dịch vụ ngoài"
+            explanation: "Đúng vì WebServiceTemplate là lớp phía client của Spring-WS hỗ trợ marshal đối tượng request, gửi thông điệp SOAP tới URI đích và unmarshal phản hồi nhận về."
+          - id: C
+            answer: "Biên dịch Java thành XML Schema ở bước build"
+            explanation: "Sai vì WebServiceTemplate hoạt động ở runtime để gọi dịch vụ SOAP, không phải plugin build-time để sinh XSD."
+          - id: D
+            answer: "Kiểm tra tính hợp lệ của từng tập tin WSDL"
+            explanation: "Sai vì WebServiceTemplate thực hiện gọi operation SOAP trên mạng, không phải công cụ kiểm tra tĩnh cú pháp tài liệu WSDL."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong ứng dụng Java dùng JAX-WS với Apache CXF, annotation nào thường khai báo lớp endpoint?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@WebService đánh dấu lớp triển khai dịch vụ SOAP"
+            explanation: "Đúng vì theo đặc tả JAX-WS mà Apache CXF triển khai, annotation @WebService đánh dấu lớp hoặc interface cung cấp các operation SOAP."
+          - id: B
+            answer: "@PayloadRoot đánh dấu lớp triển khai JAX-WS"
+            explanation: "Sai vì @PayloadRoot là annotation định tuyến phương thức của Spring-WS, không thuộc chuẩn JAX-WS."
+          - id: C
+            answer: "@XmlRootElement đánh dấu lớp endpoint JAX-WS"
+            explanation: "Sai vì @XmlRootElement thuộc JAXB dùng để đánh dấu phần tử gốc của lớp dữ liệu XML, không phải lớp endpoint dịch vụ."
+          - id: D
+            answer: "@Controller đánh dấu interface của JAX-WS"
+            explanation: "Sai vì @Controller là annotation của Spring MVC cho tầng web/REST, không phải annotation khai báo dịch vụ SOAP JAX-WS."
+        correctAnswerId: A
+      - index: 7
+        question: "Với JAXB, quá trình unmarshalling chủ yếu thực hiện thao tác gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển đối tượng Java thành chuỗi XML tương ứng"
+            explanation: "Sai vì quá trình chuyển đổi từ đối tượng Java sang dữ liệu XML là marshalling, ngược lại với unmarshalling."
+          - id: B
+            answer: "Tạo SOAP Fault từ cấu hình timeout của client"
+            explanation: "Sai vì JAXB chỉ xử lý ánh xạ dữ liệu giữa XML và đối tượng Java, không xử lý cấu hình timeout hay tạo SOAP Fault."
+          - id: C
+            answer: "Chuyển XML Schema thành chính sách WS-Security"
+            explanation: "Sai vì JAXB không có chức năng chuyển đổi lược đồ XSD sang các chính sách bảo mật WS-Security."
+          - id: D
+            answer: "Chuyển nội dung XML thành đối tượng Java tương ứng"
+            explanation: "Đúng vì JAXB Unmarshaller phân tích tài liệu hoặc đoạn XML (có thể kèm validate XSD) và ánh xạ thành cây đối tượng Java tương ứng."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi bổ sung dữ liệu vào request XSD, thay đổi nào thường không làm hỏng request cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm phần tử bắt buộc với minOccurs bằng một"
+            explanation: "Sai vì mọi request từ client cũ đều thiếu phần tử mới này nên sẽ bị lỗi khi kiểm tra ràng buộc minOccurs=\"1\" theo XSD."
+          - id: B
+            answer: "Đổi namespace URI của phần tử gốc request"
+            explanation: "Sai vì đổi namespace URI làm thay đổi tên đầy đủ (QName) của phần tử gốc, khiến định tuyến và validate với client cũ thất bại ngay lập tức."
+          - id: C
+            answer: "Thêm phần tử tùy chọn với minOccurs bằng không"
+            explanation: "Đúng vì phần tử có minOccurs=\"0\" không bắt buộc phải xuất hiện trong XML, giúp các request cũ không gửi trường mới vẫn hợp lệ với XSD mới."
+          - id: D
+            answer: "Đổi kiểu phần tử từ xsd:string sang xsd:date"
+            explanation: "Sai vì thu hẹp hoặc đổi định dạng kiểu sang xsd:date sẽ làm những giá trị chuỗi tự do mà client cũ gửi lên không còn hợp lệ theo schema."
+        correctAnswerId: C
+      - index: 9
+        question: "Trong contract SOAP, tại sao thay namespace URI của phần tử request gốc dễ gây lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên đầy đủ của phần tử thay đổi theo namespace"
+            explanation: "Đúng vì danh tính XML của phần tử gồm cả namespace URI và local name; đổi namespace URI khiến bộ định tuyến (như @PayloadRoot) và XSD validator không khớp được với request cũ."
+          - id: B
+            answer: "Tiền tố XML đổi sẽ làm client không parse được"
+            explanation: "Sai vì tiền tố XML có thể đặt tùy ý miễn ánh xạ về đúng namespace URI; chính việc đổi namespace URI mới làm hỏng sự tương thích."
+          - id: C
+            answer: "schemaLocation đổi khiến local name tự thay đổi"
+            explanation: "Sai vì thuộc tính schemaLocation chỉ gợi ý vị trí tệp XSD, hoàn toàn không làm thay đổi local name của phần tử."
+          - id: D
+            answer: "Hợp đồng chỉ so local name, bỏ qua namespace mới"
+            explanation: "Sai vì các bộ xử lý SOAP/XML chuẩn luôn kiểm tra cả namespace URI chứ không bao giờ bỏ qua để chỉ so local name."
+        correctAnswerId: A
+      - index: 10
+        question: "Khi server bắt buộc validate theo XSD mới, thay đổi nào dễ khiến XML client cũ không hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm phần tử tùy chọn vào kiểu dữ liệu của response"
+            explanation: "Sai vì thay đổi trong response không làm request của client cũ gửi lên vi phạm bước validate đầu vào trên server."
+          - id: B
+            answer: "Thêm một operation riêng không được client cũ gọi"
+            explanation: "Sai vì bổ sung operation mới tách biệt không làm thay đổi cấu trúc request XSD của các operation mà client cũ đang sử dụng."
+          - id: C
+            answer: "Thêm phần tử bắt buộc vào phần request đang dùng"
+            explanation: "Đúng vì khi phần request hiện hữu có thêm trường bắt buộc (minOccurs >= 1), các thông điệp XML do client cũ gửi lên không có thẻ đó sẽ bị XSD validator của server từ chối."
+          - id: D
+            answer: "Bổ sung mô tả tài liệu vào tệp schema hiện hữu"
+            explanation: "Sai vì các thẻ mô tả tài liệu như xsd:documentation chỉ mang tính ghi chú cho con người đọc, không ảnh hưởng tới tính hợp lệ của XML."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Bảo mật WS-Security và các tiêu chuẩn WS-*"
+    questions:
+      - index: 0
+        question: "Trong WS-Security, UsernameToken chủ yếu mang thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ các endpoint dự phòng để gọi khi có lỗi"
+            explanation: "Sai vì UsernameToken là phần tử xác thực nằm trong header wsse:Security, không chứa danh sách endpoint dự phòng."
+          - id: B
+            answer: "Chữ ký số cho mọi byte trong toàn bộ kết nối HTTP"
+            explanation: "Sai vì chữ ký số trong WS-Security dùng XML Signature trên các phần tử XML chỉ định chứ không ký toàn bộ luồng byte HTTP và không phải chức năng của UsernameToken."
+          - id: C
+            answer: "Định dạng nén cho các tài liệu XML đính kèm"
+            explanation: "Sai vì UsernameToken không liên quan tới thuật toán nén hay tệp XML đính kèm."
+          - id: D
+            answer: "Thông tin danh tính để xác thực người gửi thông điệp"
+            explanation: "Đúng vì wsse:UsernameToken mang tên định danh người dùng (thường đi kèm Password dạng text/digest, Nonce và Created) để xác thực người gửi ở tầng thông điệp SOAP."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong WS-Security, XML Signature bảo vệ thuộc tính nào của phần XML được ký?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tính bí mật của phần XML được mã hóa bằng khóa"
+            explanation: "Sai vì giữ bí mật nội dung để bên ngoài không đọc được là mục đích của XML Encryption, còn XML Signature không mã hóa dữ liệu."
+          - id: B
+            answer: "Tính xác thực của phiên TLS tới endpoint nhận"
+            explanation: "Sai vì xác thực phiên TLS diễn ra ở tầng vận chuyển giữa hai điểm kết nối, tách biệt với XML Signature ở mức thông điệp."
+          - id: C
+            answer: "Bảo đảm chuyển phát SOAP thông qua sequence ACK"
+            explanation: "Sai vì cơ chế đánh số chuỗi và xác nhận chuyển phát thuộc chuẩn WS-ReliableMessaging, không phải XML Signature."
+          - id: D
+            answer: "Tính toàn vẹn và khả năng xác minh bên ký"
+            explanation: "Đúng vì XML Signature gắn chữ ký số lên các phần tử chỉ định (như Body hoặc Timestamp), đảm bảo phát hiện mọi thay đổi trái phép và xác thực được khóa của bên ký."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong WS-Security, XML Encryption được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ký xác nhận các phần XML mà server đã xử lý"
+            explanation: "Sai vì ký xác nhận tính toàn vẹn và nguồn gốc của phần XML là chức năng của XML Signature, không phải XML Encryption."
+          - id: B
+            answer: "Đồng bộ hóa thứ tự thực hiện operation SOAP"
+            explanation: "Sai vì XML Encryption chỉ mã hóa dữ liệu nhạy cảm trong XML, không điều phối thứ tự thực thi các operation."
+          - id: C
+            answer: "Mã hóa các phần XML cần giữ bí mật trong thông điệp"
+            explanation: "Đúng vì XML Encryption cho phép mã hóa từng phần tử hoặc nội dung nhạy cảm (như dữ liệu cá nhân trong SOAP Body/Header) để bảo mật xuyên suốt qua các nút trung gian."
+          - id: D
+            answer: "Nén văn bản XML trước khi gửi qua giao thức HTTP"
+            explanation: "Sai vì nén HTTP (như gzip) chỉ giảm dung lượng truyền tải chứ không cung cấp tính bảo mật bí mật như XML Encryption."
+        correctAnswerId: C
+      - index: 3
+        question: "Để giảm nguy cơ phát lại thông điệp SOAP đã ký, cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra Timestamp và lưu dấu định danh đã dùng"
+            explanation: "Đúng vì kết hợp kiểm tra hạn hiệu lực của wsu:Timestamp với việc lưu cache các Nonce hoặc MessageID đã xử lý giúp từ chối các gói tin bị kẻ tấn công gửi lại."
+          - id: B
+            answer: "Kiểm tra cấu trúc thẻ mở và thẻ đóng của tài liệu XML"
+            explanation: "Sai vì thông điệp bị phát lại vẫn có cú pháp XML hoàn toàn hợp lệ nên kiểm tra đóng mở thẻ không ngăn được replay attack."
+          - id: C
+            answer: "Kiểm tra hạn dùng chứng chỉ TLS ở lớp kết nối mạng"
+            explanation: "Sai vì chứng chỉ TLS chỉ xác thực kênh kết nối hiện tại, không phát hiện được gói tin SOAP cũ hợp lệ bị gửi lại ở tầng ứng dụng."
+          - id: D
+            answer: "Đổi tên các phần tử XML qua từng lần gửi request"
+            explanation: "Sai vì đổi tên thẻ XML sẽ vi phạm hợp đồng WSDL/XSD cố định và phá vỡ quá trình xử lý dịch vụ."
+        correctAnswerId: A
+      - index: 4
+        question: "Nhận định nào đúng khi so sánh TLS với WS-Security ở mức thông điệp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TLS bảo vệ payload qua nhiều hop; WS-Security bảo vệ một kết nối"
+            explanation: "Sai vì vai trò thực tế ngược lại: TLS bảo vệ từng chặng kết nối điểm-tới-điểm, còn WS-Security bảo vệ trực tiếp thông điệp xuyên suốt nhiều hop trung gian."
+          - id: B
+            answer: "TLS ký SOAP Body; WS-Security xác thực chứng chỉ phiên TLS"
+            explanation: "Sai vì TLS mã hóa và bảo vệ toàn bộ luồng dữ liệu kênh truyền chứ không ký riêng cấu trúc SOAP Body, còn WS-Security không kiểm tra phiên TLS."
+          - id: C
+            answer: "TLS bảo vệ chặng truyền; WS-Security bảo vệ nội dung"
+            explanation: "Đúng vì TLS bảo mật kênh truyền giữa hai đầu kết nối trực tiếp (hop-by-hop), còn WS-Security ký/mã hóa ngay trên cấu trúc XML nên bảo vệ nội dung end-to-end kể cả qua proxy hoặc hàng đợi."
+          - id: D
+            answer: "TLS bảo vệ payload khi lưu; WS-Security mã hóa kết nối HTTP"
+            explanation: "Sai vì TLS chỉ bảo vệ dữ liệu đang di chuyển trên mạng chứ không bảo vệ dữ liệu lưu tĩnh, còn WS-Security xử lý trong thông điệp XML chứ không mã hóa kết nối HTTP."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong WS-Addressing, MessageID và ReplyTo giúp giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa XML và xác minh chứng chỉ của người gửi"
+            explanation: "Sai vì mã hóa XML và xác minh chứng chỉ là nhiệm vụ của chuẩn WS-Security, không thuộc WS-Addressing."
+          - id: B
+            answer: "Nhận diện thông điệp và chỉ định nơi nhận phản hồi"
+            explanation: "Đúng vì wsa:MessageID định danh duy nhất mỗi thông điệp (để đối chiếu qua RelatesTo) còn wsa:ReplyTo cho biết địa chỉ endpoint nhận phản hồi trong giao tiếp bất đồng bộ hoặc đa chặng."
+          - id: C
+            answer: "Ánh xạ schema XSD sang các lớp Java ở client"
+            explanation: "Sai vì việc sinh lớp Java từ XSD thuộc trách nhiệm của JAXB hoặc công cụ wsdl2java, không phải WS-Addressing."
+          - id: D
+            answer: "Giới hạn kích thước XML của từng thông điệp"
+            explanation: "Sai vì các header WS-Addressing chỉ mang thông tin định danh và địa chỉ định tuyến, không quy định giới hạn kích thước XML."
+        correctAnswerId: B
+      - index: 6
+        question: "WS-Policy thường biểu diễn thông tin nào gắn với dịch vụ SOAP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ máy chủ và địa chỉ IP dự phòng đang hoạt động"
+            explanation: "Sai vì địa chỉ endpoint vật lý được khai báo ở phần service/port của WSDL hoặc tầng hạ tầng mạng, không phải nội dung của WS-Policy."
+          - id: B
+            answer: "Yêu cầu và khả năng như cơ chế bảo mật cần hỗ trợ"
+            explanation: "Đúng vì WS-Policy mô tả các ràng buộc kỹ thuật bắt buộc hoặc tùy chọn của dịch vụ (như yêu cầu chữ ký/mã hóa WS-SecurityPolicy, WS-Addressing hay MTOM) dưới dạng XML chuẩn."
+          - id: C
+            answer: "Nội dung nghiệp vụ của các bản ghi dữ liệu gửi lên"
+            explanation: "Sai vì dữ liệu nghiệp vụ nằm trong payload XML theo schema XSD, không biểu diễn bằng WS-Policy."
+          - id: D
+            answer: "Lịch sử những lần lỗi khi gửi thông điệp trên mạng"
+            explanation: "Sai vì WS-Policy là đặc tả khai báo chính sách tĩnh gắn với hợp đồng dịch vụ, không lưu nhật ký lỗi vận hành."
+        correctAnswerId: B
+      - index: 7
+        question: "Trong WS-ReliableMessaging, chức năng trọng tâm là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn MessageID và ReplyTo để định tuyến phản hồi"
+            explanation: "Sai vì định danh thông điệp bằng MessageID và chỉ định địa chỉ ReplyTo là chức năng chính của chuẩn WS-Addressing."
+          - id: B
+            answer: "Công bố yêu cầu bảo mật và tính năng cần hỗ trợ"
+            explanation: "Sai vì công bố chính sách yêu cầu và khả năng của dịch vụ thuộc về chuẩn WS-Policy."
+          - id: C
+            answer: "Ký SOAP Body để xác minh tính toàn vẹn thông điệp"
+            explanation: "Sai vì ký toàn vẹn thông điệp thuộc phạm vi của XML Signature trong chuẩn WS-Security."
+          - id: D
+            answer: "Cung cấp cơ chế đảm bảo chuyển phát thông điệp"
+            explanation: "Đúng vì WS-ReliableMessaging quản lý các chuỗi thông điệp và gói xác nhận (Sequence, SequenceAcknowledgement) để bảo đảm chuyển phát tin cậy (như at-least-once, at-most-once, exactly-once) qua mạng không ổn định."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi SOAP cần gửi dữ liệu nhị phân lớn, MTOM thường giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa blob base64 rồi nhúng trực tiếp trong XML"
+            explanation: "Sai vì nhúng trực tiếp chuỗi Base64 vào XML làm phình kích thước dữ liệu khoảng 33% và tốn bộ nhớ parser; MTOM sinh ra để thay thế cách này."
+          - id: B
+            answer: "Nén toàn bộ SOAP Envelope trước khi gửi HTTP"
+            explanation: "Sai vì MTOM không thực hiện nén HTTP trên toàn bộ Envelope mà tách tệp nhị phân thành phần MIME riêng gắn với tham chiếu XOP."
+          - id: C
+            answer: "Thay SOAP Body bằng MIME part không còn XML"
+            explanation: "Sai vì SOAP Body vẫn giữ cấu trúc XML chuẩn và dùng phần tử xop:Include để tham chiếu tới phần MIME nhị phân đính kèm."
+          - id: D
+            answer: "Tối ưu truyền dữ liệu nhị phân gắn với nội dung XML"
+            explanation: "Đúng vì MTOM (kết hợp XOP) truyền dữ liệu nhị phân lớn dưới dạng MIME binary part riêng biệt thay vì nhúng chuỗi Base64 vào XML, giúp giảm băng thông và chi phí parse."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Kiểm thử tương thích và vận hành dịch vụ SOAP"
+    questions:
+      - index: 0
+        question: "Khi xác minh SOAP response tuân thủ hợp đồng, bước kiểm thử nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra mã HTTP trả về mà bỏ qua cấu trúc XML"
+            explanation: "Sai vì phản hồi có thể mang mã HTTP 200 nhưng XML trong Body lại sai namespace, sai thứ tự xsd:sequence hoặc thiếu trường bắt buộc."
+          - id: B
+            answer: "Đo thời gian phản hồi trung bình của load balancer"
+            explanation: "Sai vì đo độ trễ của load balancer chỉ kiểm tra hiệu năng hạ tầng, không xác minh được sự tuân thủ hợp đồng XML/WSDL."
+          - id: C
+            answer: "Validate XML phản hồi bằng XSD của hợp đồng"
+            explanation: "Đúng vì kiểm tra XML thực tế trong SOAP Body bằng bộ lược đồ XSD của WSDL giúp phát hiện chính xác sai lệch về cấu trúc thẻ, kiểu dữ liệu và namespace."
+          - id: D
+            answer: "Biên dịch các lớp Java client trước khi đóng gói"
+            explanation: "Sai vì biên dịch thành công mã client chỉ kiểm tra cú pháp tại bước build chứ không kiểm chứng dữ liệu XML server trả về khi chạy."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong kiểm thử tích hợp Java client và SOAP server, cách nào phản ánh giao tiếp thực tế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi tạo các đối tượng JAXB cục bộ mà không gọi mạng"
+            explanation: "Sai vì chỉ khởi tạo object cục bộ không kiểm tra được quá trình đóng gói SOAP Envelope, HTTP headers (như SOAPAction, Content-Type) hay xử lý lỗi từ server."
+          - id: B
+            answer: "Đọc tệp WSDL tĩnh để kiểm tra tên các operation"
+            explanation: "Sai vì kiểm tra tệp WSDL tĩnh chỉ xác nhận metadata có tồn tại, không kiểm chứng việc client và server trao đổi thông điệp thành công."
+          - id: C
+            answer: "Dùng dữ liệu mock cố định thay cho phản hồi từ server"
+            explanation: "Sai vì mock phản hồi cố định không phản ánh được cấu trúc XML và hành vi thực tế mà endpoint SOAP server trả về."
+          - id: D
+            answer: "Gọi endpoint bằng client sinh từ WSDL và so nội dung"
+            explanation: "Đúng vì gọi endpoint thật bằng client sinh từ WSDL (hoặc WebServiceTemplate) và đối chiếu phản hồi giúp kiểm thử trọn vẹn luồng marshal, truyền tải HTTP, unmarshal và xử lý Fault."
+        correctAnswerId: D
+      - index: 2
+        question: "Để tìm một lỗi SOAP xuyên qua nhiều dịch vụ, phương án vận hành nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi SOAPAction mỗi hop nhưng bỏ dấu vết request"
+            explanation: "Sai vì chỉ ghi tên SOAPAction mà không có mã định danh request sẽ không thể ghép nối log của cùng một giao dịch khi nhiều yêu cầu chạy song song."
+          - id: B
+            answer: "Gắn ID khác nhau mỗi hop mà không truyền ID gốc"
+            explanation: "Sai vì tạo ID độc lập ở mỗi dịch vụ mà không lan truyền ID ban đầu sẽ làm đứt chuỗi truy vết đầu-cuối (end-to-end tracing)."
+          - id: C
+            answer: "Dùng correlation ID theo tên service thay vì request"
+            explanation: "Sai vì ID đặt theo tên service sẽ giống nhau ở mọi lượt gọi, không phân biệt được giao dịch cụ thể nào đang phát sinh lỗi."
+          - id: D
+            answer: "Gắn correlation ID vào SOAP Header và log cùng ID"
+            explanation: "Đúng vì truyền một correlation ID duy nhất cho mỗi yêu cầu qua SOAP Header xuyên suốt các dịch vụ trung gian và ghi nhận vào log ở từng chặng giúp khoanh vùng lỗi nhanh chóng."
+        correctAnswerId: D
+      - index: 3
+        question: "Nếu client retry một SOAP operation tạo giao dịch, biện pháp nào giúp tránh thực hiện trùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng mã yêu cầu duy nhất và kiểm tra trùng phía server"
+            explanation: "Đúng vì gắn một khóa chống trùng lặp (idempotency key / request ID duy nhất) vào request để server đối chiếu giúp tránh tạo giao dịch lặp lại khi client retry do timeout."
+          - id: B
+            answer: "Đổi SOAPAction qua mỗi lần gửi lại cùng một request"
+            explanation: "Sai vì SOAPAction định danh operation trên hợp đồng WSDL; thay đổi giá trị này sẽ làm server định tuyến sai hoặc từ chối xử lý yêu cầu."
+          - id: C
+            answer: "Tạo thêm một WSDL mới sau mỗi lần request bị lỗi"
+            explanation: "Sai vì WSDL là hợp đồng giao diện dịch vụ cố định, không liên quan đến việc kiểm soát chống trùng lặp giao dịch tại runtime."
+          - id: D
+            answer: "Tắt xử lý SOAP Fault trước khi gửi lại giao dịch"
+            explanation: "Sai vì bỏ qua SOAP Fault khiến client không phân biệt được lỗi dữ liệu không nên thử lại với lỗi tạm thời, dễ gây retry sai hoặc bỏ sót lỗi."
+        correctAnswerId: A
