@@ -228,9 +228,7 @@ quiz:
   group**, luôn khởi đầu từ 0 ở group mới, được tạo Phase 2 và bất biến
   ở Phase 3/4/5. Mỗi item có mặt **đúng một lần**, giữ nguyên nội dung/số
   lượng và thứ tự Phase 1 (kể cả khi được phân group).
-- `answer` của **Interview/Case Study là chuỗi Markdown**; Case Study
-  không bắt buộc có code. Nếu cần, code fence nằm ngay trong `answer`,
-  không sinh field `code` hay `codes`. Quiz vẫn có
+- `answer` của **Interview/Case Study là chuỗi Markdown**; riêng Case Study Phase 4 phải là **ví dụ thực tế có thể thực hành được** theo đúng domain của module (xem chuẩn bên dưới). Mọi mã nguồn, cấu hình, script hay bảng thực hành đều nằm ngay trong `answer` bằng code fence/Markdown, không sinh field `code` hay `codes`. Quiz vẫn có
   `answers[].answer` là văn bản lựa chọn, **không phải** answer Phase 4.
 - Mỗi câu/case có `readmeRelated: {anchorList: []}`; không điền ID,
   không thêm `apiRelated`, `readmeRelated.anchor` hoặc `.file`.
@@ -243,10 +241,102 @@ quiz:
 Phase 3 đọc `format` đã PASS Phase 2 rồi chỉ điền `knowledge` (Interview);
 `resolve` và `knowledge` (Case Study); bốn `explanation` (Quiz).
 Phase 4 chỉ điền `answer` của Interview và Case Study, **một Worker mỗi
-loại đọc/viết toàn bộ group vào đúng một YAML tổng**. Nội dung answer
-phải đủ chiều sâu, giải thích rõ, mã nguồn chỉ khi hợp lý; không bịa kết
-quả đã compile/run. Không chỉnh `question`, `situation`, group,
+loại đọc/viết toàn bộ group vào đúng một YAML tổng** (xử lý và ghi lần lượt
+theo từng cụm **1–2 group** để bảo toàn chất lượng đồng đều, không tách file
+riêng per group). Nội dung `answer` của **Interview Phase 4** và **Case Study
+Phase 4** phải tuân thủ chuẩn bên dưới; không bịa kết quả đã compile/run nếu
+không thực thi thật. Không chỉnh `question`, `situation`, group,
 `correctAnswerId`, choices, `index`, `readmeRelated`, hoặc field khác ngoài Phase.
+
+#### Chuẩn trả lời dễ hiểu cho Interview Phase 4
+
+- Mục tiêu là **người đọc hiểu ngay bản chất và vận dụng trả lời phỏng vấn
+  được**, tránh viết thành khối văn đặc chữ hoặc chỉ liệt kê checklist khô
+  khan mà thiếu giải thích.
+- Mỗi `questions[].answer` nên theo khung **4 ý rõ ràng**:
+  1. **Trả lời trực diện (1–2 câu mở đầu):** Nêu thẳng câu trả lời cốt lõi để
+     người học nắm trọng tâm ngay trong vài giây đầu.
+  2. **Giải thích cơ chế / so sánh rõ ràng:** Dựa trên `knowledge`, chia ý
+     bằng tiêu đề ngắn, gạch đầu dòng hoặc **bảng so sánh** (khi câu hỏi yêu
+     cầu phân biệt/so sánh).
+  3. **Ví dụ minh họa ngắn gọn, cụ thể:** Khi câu hỏi liên quan cú pháp, API,
+     cấu hình hoặc lỗi thực tế, đính kèm một ví dụ ngắn (code 3–10 dòng, cặp
+     input → output hoặc tình huống cụ thể) giúp người học hình dung ngay; chỉ
+     đủ minh họa bản chất, không kéo dài thành bài lab như Case Study.
+  4. **Lưu ý thực tế / Trade-off / Bẫy phỏng vấn (1–2 ý chốt):** Chỉ rõ giới
+     hạn áp dụng hoặc lỗi hiểu nhầm phổ biến mà người phỏng vấn thường hỏi xoáy
+     (follow-up).
+- **Chia lô 1–2 group khi viết:** Một Worker vẫn sở hữu toàn bộ `format/interview.yml`
+  (không tách file per group), nhưng xử lý và ghi lần lượt từng cụm **1–2 group**
+  vào cùng file tổng để không bị rút ngắn hay suy giảm chất lượng ở các group cuối.
+
+#### Chuẩn thực hành bắt buộc cho Case Study Phase 4
+
+- **Cấm viết kiểu "mở rộng `resolve`":** Không chấp nhận `answer` chỉ gồm
+  văn xuôi gạch đầu dòng diễn giải lại `resolve` hoặc chèn vài dòng snippet
+  rời rạc không chạy/không áp dụng được.
+- **Bố cục tối thiểu 3 phần trong mỗi `answer`:**
+  1. **Phân tích lỗi / Phản ví dụ:** Chỉ rõ nguyên nhân và input/cấu hình cụ
+     thể làm phát sinh sự cố trong `situation`.
+  2. **Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact):** Đủ
+     ngữ cảnh để người học copy về chạy thử, đối chiếu trước/sau hoặc áp dụng
+     trực tiếp theo đúng domain của module:
+     - **Java Core, Paradigms & Thuật toán / CTDL** (`language/java/**`,
+       `paradigm/**`, `computer-science/**`): chương trình Java thuần tự chạy
+       độc lập (`public class ...` + `public static void main(String[] args)` +
+       hàm kiểm tra/`AssertionError`, không phụ thuộc thư viện ngoài JDK). Với
+       Thuật toán/CTDL, `main` phải dựng input thực tế cùng edge case làm phản
+       ví dụ bị sai và khẳng định bản cài đặt chuẩn xử lý đúng.
+     - **Spring Boot / Framework Java & Support** (`framework/**`,
+       `support/**`): bộ mã nguồn thực tế đủ thả vào project chạy gồm cấu hình
+       (`application.yml`/properties khi liên quan), đầy đủ class chính
+       (`@Configuration`, `@Service`, `@RestController`, `@Repository`,
+       `SecurityFilterChain`...) và lớp test kiểm chứng (`@SpringBootTest` /
+       `@WebMvcTest` / JUnit 5 / `StepVerifier`) hoặc lệnh `curl` đối chiếu.
+     - **Software Design, Architecture, Build & Code Quality**
+       (`software-design/**`, `engineering/**`, `code-quality/**`): chương
+       trình Java tự chạy minh họa Before -> After (tách interface/port/adapter)
+       hoặc file cấu hình hoàn chỉnh (`build.gradle`, `pom.xml`, ArchUnit/rule
+       config) kèm lệnh kiểm chứng (`./gradlew check`, `mvn verify`).
+     - **Database, Data, Integration & API** (`database/**`, `data/**`,
+       `integration/**`): script SQL/NoSQL chạy trọn vẹn (`CREATE TABLE` +
+       `INSERT` dữ liệu mẫu + query sai/chậm vs query chuẩn + `EXPLAIN` hoặc
+       kịch bản 2 session `T1`/`T2` tái hiện race/deadlock; kèm Java/JDBC/JPA
+       khi sự cố ở tầng app), hoặc contract/schema hoàn chỉnh (`.proto`,
+       GraphQL SDL, OpenAPI, `curl` đầy đủ header/body, producer/consumer code).
+     - **DevOps, Cloud, Network, OS, Runtime, Observability & Security**
+       (`devops/**`, `cloud/**`, `network`, `observability`, `operating-system`,
+       `runtime`, `security`): cấu hình/manifest/pipeline hoàn chỉnh chạy hoặc
+       validate được (`Dockerfile` multi-stage, Kubernetes YAML, CI/CD YAML,
+       Terraform HCL, PromQL/alert rule, `nginx.conf`, lệnh CLI `docker` /
+       `kubectl` / `jcmd` / `jfr` / `ss`...); với Security phải có cặp mã/cấu
+       hình Before (vulnerable) -> After (fixed) kèm test/payload kiểm chứng.
+     - **Quy trình & Vận hành thuần tổ chức (số ít)** (`incident-management`,
+       `sli-slo-sla`, `capacity-planning`, `software-process` ngoài TDD/BDD):
+       hiện vật thực hành cầm áp dụng ngay gồm bảng tính bằng số liệu cụ thể
+       của `situation` (như Error Budget), Runbook theo mốc thời gian (`T+0`,
+       `T+5m`...), mẫu alert/decision matrix hoặc checklist lệnh triage.
+  3. **Cách kiểm chứng & thực hành mở rộng:** Nêu rõ lệnh biên dịch/chạy/test
+     (`javac ... && java ...`, `./gradlew test`, `curl ...`, `docker build ...`)
+     và 1–2 case biên để người học tự thử nghiệm.
+- **Bảo toàn chất lượng trên file lớn & tối ưu tốc độ kiểm chứng:** Với
+  `casestudy.yml` có nhiều group/case, Worker xử lý và ghi lần lượt từng
+  cụm **1–2 group** vào cùng một file `format/casestudy.yml` (không tách file
+  per group), tuyệt đối không rút gọn chất lượng ở các group sau.
+  - Với **Java thuần / Thuật toán / CTDL**, nếu tự kiểm tra, khuyến nghị
+    Worker **chỉ chạy kiểm chứng biên dịch nhanh `javac` một lượt ở phần
+    cuối** sau khi viết đủ các group, tránh tự chạy vòng lặp thực thi `java`
+    runtime quá nhiều lần trên hàng trăm case (trừ một số ít case biên phức
+    tạp thực sự cần đối chứng).
+  - Tương tự với **Spring Boot / Framework Java**, Worker chỉ kiểm tra **tính
+    đúng tĩnh của cấu trúc, annotation, chữ ký API và class test** (cùng
+    `yaml.safe_load`), **không tự dựng project Maven/Gradle hay boot Spring
+    context/runtime test** lặp đi lặp lại cho từng case gây chậm và tốn quota.
+  - Khi QA Phase 4, Prime kiểm chứng `casestudy.yml` đạt chuẩn hiện vật thực
+    hành theo đúng domain (với Java thuần/Thuật toán bắt buộc có chương trình
+    Java đầy đủ `class` + `main`/test, không rơi về văn xuôi mở rộng
+    `resolve`; khuyến nghị chạy kiểm tra biên dịch `javac` khi môi trường có
+    JDK).
 
 ## 4. Prime → Worker và tiến trình
 
@@ -291,7 +381,9 @@ Prime kiểm chứng:
    nội dung, `readmeRelated.anchorList` vẫn `[]`, không có field ngoài schema.
 3. Quiz: mọi `explanation` không rỗng và `status/quiz.yml` =
    `status: Phase 3`. Interview và Case Study: mọi `knowledge`,
-   `resolve` (Case Study) và `answer` không rỗng; hai status = `Phase 4`.
+   `resolve` (Case Study) và `answer` không rỗng; riêng Case Study đạt chuẩn
+   ví dụ thực tế có thể thực hành được đúng domain (không chỉ là văn xuôi mở
+   rộng `resolve`); hai status = `Phase 4`.
 4. Worker đều release ownership, không BLOCKER; exact readback của
    các file; dữ liệu tạm thuộc một module duy nhất.
 
@@ -309,6 +401,8 @@ Không ghi `master.json`/Sheet J3 theo workflow khác, không ghi lùi.
 `content/temp/step5`, không chạy STEP 6/8, không commit/push hoặc ghi DB.**
 STEP 6 NEW đọc format YAML theo schema mới, liên kết Knowledge theo
 `(type,groupID,index)`, Prime nâng Phase 5, xuất dữ liệu cuối rồi cleanup
-có kiểm chứng. Những downstream phụ thuộc
-Case Study Java runnable cần được điều chỉnh khi thiết kế STEP 6/8 mới;
-STEP 5 không tự giả định mọi `answer` đều có mã Java.
+có kiểm chứng. Những downstream cũ phụ thuộc field `code`/`codes` riêng cần đọc từ chuỗi
+Markdown `answer` theo schema mới; mọi Case Study Phase 4 đều phải có hiện
+vật thực hành đúng domain (chương trình Java chạy được cho Java/Thuật toán,
+code Spring Boot + test cho Spring, hoặc SQL/manifest/runbook thực hành cho
+các domain tương ứng).
