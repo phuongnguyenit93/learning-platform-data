@@ -9,9 +9,15 @@ Trong `<MODULE_ROOT>/content/temp/step5/`, toàn bộ file `raw/`, `format/`, `s
 ## Nhiệm vụ
 
 Đọc `format/interview.yml` đã PASS Phase 3; **một Worker phụ trách TẤT CẢ group** và điền `questions[].answer` trực tiếp trong **cùng `format/interview.yml`**. **READ:** format, raw, status interview, metadata. **WRITE:** chỉ format interview và status interview.
-- `answer` là chuỗi Markdown có đủ chiều sâu để trả lời câu hỏi, dùng `knowledge` làm nền; nêu cơ chế, điều kiện, so sánh/trade-off khi hữu ích. Không bịa output compile/run.
-- Không tạo file answer riêng, không chia nhỏ group và không đổi `question`, `knowledge`, group, `readmeRelated.anchorList` hay thứ tự.
-- Semantic diff chỉ answer; kiểm đủ mọi câu/group và exact readback YAML. Sau PASS đổi `status/interview.yml` từ `Phase 3` sang `Phase 4`.
+- `answer` là chuỗi Markdown dễ hiểu, có chiều sâu để người học đọc xong hiểu bản chất và trả lời phỏng vấn được, dùng `knowledge` làm nền; không viết khối văn đặc chữ khó quét mắt và không bịa output compile/run.
+- Mỗi `answer` bám theo khung **4 ý rõ ràng**:
+  1. **Trả lời trực diện (1–2 câu mở đầu):** chốt ngay ý chính để người học mở lời đúng trọng tâm khi phỏng vấn.
+  2. **Giải thích cơ chế / so sánh rõ ràng:** tách ý bằng tiêu đề ngắn, gạch đầu dòng hoặc **bảng so sánh** (khi câu hỏi yêu cầu phân biệt/so sánh).
+  3. **Ví dụ minh họa ngắn gọn, cụ thể:** khi câu hỏi liên quan cú pháp, API, cấu hình hoặc lỗi thực tế, đính kèm ví dụ ngắn (code 3–10 dòng, cặp input → output hoặc tình huống cụ thể) để người học hiểu ngay bản chất — giữ gọn, không viết thành bài lab dài như Case Study.
+  4. **Lưu ý thực tế / Trade-off / Bẫy phỏng vấn (1–2 ý chốt):** chỉ ra điều kiện áp dụng, giới hạn hoặc điểm dễ hiểu nhầm hay bị hỏi xoáy (follow-up).
+- **Xử lý theo lô 1–2 group:** Không tạo file answer riêng, không chia nhỏ file per group; nhưng khi viết vào `format/interview.yml`, xử lý và ghi lần lượt từng cụm **1–2 group** để bảo toàn độ chi tiết và chất lượng đồng đều từ group đầu đến group cuối, không rút ngắn ở các group sau.
+- Không đổi `question`, `knowledge`, group, `readmeRelated.anchorList` hay thứ tự/số lượng.
+- Semantic diff chỉ `answer`; kiểm đủ mọi câu/group đều nonblank, mạch lạc, đúng khung dễ hiểu và exact readback YAML. Sau PASS đổi `status/interview.yml` từ `Phase 3` sang `Phase 4`.
 ## Gate, phục hồi, status
 
 - Preflight `status/interview.yml` phải đúng `status: Phase 3`; xác minh file nguồn của Phase trước và không có writer khác. Nếu đã ở `Phase 4`, kiểm lại output và báo `UNCHANGED_ALREADY_COMPLETE` nếu hoàn toàn hợp lệ; không rewrite/reset. Nếu trạng thái khác → BLOCKER.

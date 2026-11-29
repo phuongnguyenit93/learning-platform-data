@@ -233,12 +233,6 @@ blankKnowledge:
   totalFiles: 221
   blankFiles: 221
   filledFiles: 0
-- location: learning-platform-data/module/platform/development/programming/framework/spring-ai/embeddings-vector-store
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SPRING_AI_EMBEDDINGS_VECTOR_STORE
-  totalFiles: 222
-  blankFiles: 222
-  filledFiles: 0
 - location: learning-platform-data/module/platform/development/software-design/design-pattern/behavioral/memento
   CURRENT_STEP: '3'
   SERVICE_NAME: SOFTWARE_DESIGN_DESIGN_PATTERN_BEHAVIORAL_MEMENTO
@@ -299,12 +293,6 @@ blankKnowledge:
   totalFiles: 227
   blankFiles: 227
   filledFiles: 0
-- location: learning-platform-data/module/platform/development/programming/framework/spring-data/key-value
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SPRING_DATA_KEY_VALUE
-  totalFiles: 228
-  blankFiles: 228
-  filledFiles: 0
 - location: learning-platform-data/module/platform/development/programming/language/java/version/java23
   CURRENT_STEP: '3'
   SERVICE_NAME: JAVA_VERSION_JAVA23
@@ -326,12 +314,6 @@ blankKnowledge:
 - location: learning-platform-data/module/integration/messaging/patterns
   CURRENT_STEP: '3'
   SERVICE_NAME: INTEGRATION_MESSAGING_PATTERNS
-  totalFiles: 229
-  blankFiles: 229
-  filledFiles: 0
-- location: learning-platform-data/module/platform/development/programming/framework/spring-ai/memory-advisors
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SPRING_AI_MEMORY_ADVISORS
   totalFiles: 229
   blankFiles: 229
   filledFiles: 0
@@ -737,12 +719,6 @@ blankKnowledge:
   totalFiles: 263
   blankFiles: 263
   filledFiles: 0
-- location: learning-platform-data/module/platform/development/programming/framework/spring-ai/rag
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SPRING_AI_RAG
-  totalFiles: 264
-  blankFiles: 264
-  filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/observability/alerting/fundamentals
   CURRENT_STEP: '3'
   SERVICE_NAME: SYSTEM_OBSERVABILITY_ALERTING_FUNDAMENTALS
@@ -830,12 +806,6 @@ blankKnowledge:
 - location: learning-platform-data/module/infrastructure/system/observability/tracing/fundamentals
   CURRENT_STEP: '3'
   SERVICE_NAME: OBSERVABILITY_TRACING_FUNDAMENTALS
-  totalFiles: 271
-  blankFiles: 271
-  filledFiles: 0
-- location: learning-platform-data/module/platform/development/programming/framework/spring-ai/core
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SPRING_AI_CORE
   totalFiles: 271
   blankFiles: 271
   filledFiles: 0
@@ -1202,12 +1172,6 @@ blankKnowledge:
 - location: learning-platform-data/module/infrastructure/system/security/application-security/input-output-security
   CURRENT_STEP: '3'
   SERVICE_NAME: SECURITY_APPLICATION_SECURITY_INPUT_OUTPUT_SECURITY
-  totalFiles: 302
-  blankFiles: 302
-  filledFiles: 0
-- location: learning-platform-data/module/integration/api/fundamentals
-  CURRENT_STEP: '3'
-  SERVICE_NAME: INTEGRATION_API_FUNDAMENTALS
   totalFiles: 302
   blankFiles: 302
   filledFiles: 0
@@ -2015,12 +1979,6 @@ blankKnowledge:
   totalFiles: 406
   blankFiles: 406
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/system/runtime/servlet-container/tomcat
-  CURRENT_STEP: '3'
-  SERVICE_NAME: RUNTIME_SERVLET_CONTAINER_TOMCAT
-  totalFiles: 406
-  blankFiles: 406
-  filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/observability/telemetry-pipeline/tool/logstash
   CURRENT_STEP: '3'
   SERVICE_NAME: OBSERVABILITY_TELEMETRY_PIPELINE_TOOL_LOGSTASH
@@ -2081,12 +2039,6 @@ blankKnowledge:
   totalFiles: 419
   blankFiles: 419
   filledFiles: 0
-- location: learning-platform-data/module/integration/messaging/message-broker/rabbitmq
-  CURRENT_STEP: '3'
-  SERVICE_NAME: INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ
-  totalFiles: 424
-  blankFiles: 424
-  filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/observability/platforms/datadog
   CURRENT_STEP: '3'
   SERVICE_NAME: OBSERVABILITY_PLATFORMS_DATADOG
@@ -2110,12 +2062,6 @@ blankKnowledge:
   SERVICE_NAME: SECURITY_GOVERNANCE_RISK
   totalFiles: 442
   blankFiles: 442
-  filledFiles: 0
-- location: learning-platform-data/module/platform/development/computer-science/mathematical-foundations
-  CURRENT_STEP: '3'
-  SERVICE_NAME: COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS
-  totalFiles: 443
-  blankFiles: 443
   filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/security/security-design/secure-design-principles
   CURRENT_STEP: '3'
@@ -2171,18 +2117,6 @@ blankKnowledge:
   totalFiles: 481
   blankFiles: 481
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/system/security/security-design/attack-surface
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SECURITY_SECURITY_DESIGN_ATTACK_SURFACE
-  totalFiles: 483
-  blankFiles: 483
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/system/security/authorization/fundamentals
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SECURITY_AUTHORIZATION_FUNDAMENTALS
-  totalFiles: 485
-  blankFiles: 485
-  filledFiles: 0
 - location: learning-platform-data/module/platform/support/document/pdf
   CURRENT_STEP: '3'
   SERVICE_NAME: SUPPORT_DOCUMENT_PDF
@@ -2192,11 +2126,11 @@ blankKnowledge:
 summary:
   totalModules: 569
   unfinishedModules: 1
-  blankModules: 365
-  finishedModules: 203
+  blankModules: 354
+  finishedModules: 214
   modulesWithoutMarkdown: 0
   missingMetadataModules: 0
   totalMarkdownFiles: 218760
-  blankMarkdownFiles: 109679
-  filledMarkdownFiles: 109081
-  generatedAt: '2026-11-28T15:17:24+07:00'
+  blankMarkdownFiles: 105824
+  filledMarkdownFiles: 112936
+  generatedAt: '2026-11-29T07:56:33+07:00'

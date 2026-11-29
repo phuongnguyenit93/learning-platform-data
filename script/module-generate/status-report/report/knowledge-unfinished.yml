@@ -1,18 +1,18 @@
 unfinishedKnowledge:
-- location: learning-platform-data/module/platform/development/data/persistence/relational-access/mybatis
+- location: learning-platform-data/module/platform/development/computer-science/mathematical-foundations
   CURRENT_STEP: '3'
-  SERVICE_NAME: MYBATIS
-  totalFiles: 414
-  blankFiles: 174
-  filledFiles: 240
+  SERVICE_NAME: COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS
+  totalFiles: 443
+  blankFiles: 76
+  filledFiles: 367
 summary:
   totalModules: 569
   unfinishedModules: 1
-  blankModules: 365
-  finishedModules: 203
+  blankModules: 354
+  finishedModules: 214
   modulesWithoutMarkdown: 0
   missingMetadataModules: 0
   totalMarkdownFiles: 218760
-  blankMarkdownFiles: 109679
-  filledMarkdownFiles: 109081
-  generatedAt: '2026-11-28T15:17:24+07:00'
+  blankMarkdownFiles: 105824
+  filledMarkdownFiles: 112936
+  generatedAt: '2026-11-29T07:56:33+07:00'

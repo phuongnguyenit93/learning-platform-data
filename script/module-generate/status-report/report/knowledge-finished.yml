@@ -131,6 +131,12 @@ finishedKnowledge:
   totalFiles: 332
   blankFiles: 0
   filledFiles: 332
+- location: learning-platform-data/module/infrastructure/system/runtime/servlet-container/tomcat
+  CURRENT_STEP: '4'
+  SERVICE_NAME: RUNTIME_SERVLET_CONTAINER_TOMCAT
+  totalFiles: 406
+  blankFiles: 0
+  filledFiles: 406
 - location: learning-platform-data/module/infrastructure/system/security/api-security
   CURRENT_STEP: '3'
   SERVICE_NAME: SECURITY_API_SECURITY
@@ -167,6 +173,12 @@ finishedKnowledge:
   totalFiles: 487
   blankFiles: 0
   filledFiles: 487
+- location: learning-platform-data/module/infrastructure/system/security/authorization/fundamentals
+  CURRENT_STEP: '4'
+  SERVICE_NAME: SECURITY_AUTHORIZATION_FUNDAMENTALS
+  totalFiles: 485
+  blankFiles: 0
+  filledFiles: 485
 - location: learning-platform-data/module/infrastructure/system/security/identity-access-management/fundamentals
   CURRENT_STEP: '3'
   SERVICE_NAME: SECURITY_IDENTITY_ACCESS_MANAGEMENT_FUNDAMENTALS
@@ -203,6 +215,12 @@ finishedKnowledge:
   totalFiles: 487
   blankFiles: 0
   filledFiles: 487
+- location: learning-platform-data/module/infrastructure/system/security/security-design/attack-surface
+  CURRENT_STEP: '4'
+  SERVICE_NAME: SECURITY_SECURITY_DESIGN_ATTACK_SURFACE
+  totalFiles: 483
+  blankFiles: 0
+  filledFiles: 483
 - location: learning-platform-data/module/infrastructure/system/security/security-design/security-requirements
   CURRENT_STEP: '3'
   SERVICE_NAME: SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS
@@ -221,6 +239,12 @@ finishedKnowledge:
   totalFiles: 288
   blankFiles: 0
   filledFiles: 288
+- location: learning-platform-data/module/integration/api/fundamentals
+  CURRENT_STEP: '4'
+  SERVICE_NAME: INTEGRATION_API_FUNDAMENTALS
+  totalFiles: 302
+  blankFiles: 0
+  filledFiles: 302
 - location: learning-platform-data/module/integration/api/rest
   CURRENT_STEP: '4'
   SERVICE_NAME: INTEGRATION_API_REST
@@ -239,6 +263,12 @@ finishedKnowledge:
   totalFiles: 287
   blankFiles: 0
   filledFiles: 287
+- location: learning-platform-data/module/integration/messaging/message-broker/rabbitmq
+  CURRENT_STEP: '4'
+  SERVICE_NAME: INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ
+  totalFiles: 424
+  blankFiles: 0
+  filledFiles: 424
 - location: learning-platform-data/module/integration/realtime/rsocket
   CURRENT_STEP: '3'
   SERVICE_NAME: INTEGRATION_REALTIME_RSOCKET
@@ -275,6 +305,12 @@ finishedKnowledge:
   totalFiles: 384
   blankFiles: 0
   filledFiles: 384
+- location: learning-platform-data/module/platform/development/data/persistence/relational-access/mybatis
+  CURRENT_STEP: '4'
+  SERVICE_NAME: MYBATIS
+  totalFiles: 414
+  blankFiles: 0
+  filledFiles: 414
 - location: learning-platform-data/module/platform/development/data/persistence/relational-access/orm/hibernate
   CURRENT_STEP: '3'
   SERVICE_NAME: HIBERNATE
@@ -323,12 +359,36 @@ finishedKnowledge:
   totalFiles: 317
   blankFiles: 0
   filledFiles: 317
+- location: learning-platform-data/module/platform/development/programming/framework/spring-ai/core
+  CURRENT_STEP: '3'
+  SERVICE_NAME: SPRING_AI_CORE
+  totalFiles: 271
+  blankFiles: 0
+  filledFiles: 271
+- location: learning-platform-data/module/platform/development/programming/framework/spring-ai/embeddings-vector-store
+  CURRENT_STEP: '3'
+  SERVICE_NAME: SPRING_AI_EMBEDDINGS_VECTOR_STORE
+  totalFiles: 222
+  blankFiles: 0
+  filledFiles: 222
 - location: learning-platform-data/module/platform/development/programming/framework/spring-ai/evaluation-observability
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_AI_EVALUATION_OBSERVABILITY
   totalFiles: 285
   blankFiles: 0
   filledFiles: 285
+- location: learning-platform-data/module/platform/development/programming/framework/spring-ai/memory-advisors
+  CURRENT_STEP: '4'
+  SERVICE_NAME: SPRING_AI_MEMORY_ADVISORS
+  totalFiles: 229
+  blankFiles: 0
+  filledFiles: 229
+- location: learning-platform-data/module/platform/development/programming/framework/spring-ai/rag
+  CURRENT_STEP: '4'
+  SERVICE_NAME: SPRING_AI_RAG
+  totalFiles: 264
+  blankFiles: 0
+  filledFiles: 264
 - location: learning-platform-data/module/platform/development/programming/framework/spring-ai/tool-calling
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_AI_TOOL_CALLING
@@ -527,6 +587,12 @@ finishedKnowledge:
   totalFiles: 848
   blankFiles: 0
   filledFiles: 848
+- location: learning-platform-data/module/platform/development/programming/framework/spring-data/key-value
+  CURRENT_STEP: '3'
+  SERVICE_NAME: SPRING_DATA_KEY_VALUE
+  totalFiles: 228
+  blankFiles: 0
+  filledFiles: 228
 - location: learning-platform-data/module/platform/development/programming/framework/spring-data/ldap
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_DATA_LDAP
@@ -1220,11 +1286,11 @@ finishedKnowledge:
 summary:
   totalModules: 569
   unfinishedModules: 1
-  blankModules: 365
-  finishedModules: 203
+  blankModules: 354
+  finishedModules: 214
   modulesWithoutMarkdown: 0
   missingMetadataModules: 0
   totalMarkdownFiles: 218760
-  blankMarkdownFiles: 109679
-  filledMarkdownFiles: 109081
-  generatedAt: '2026-11-28T15:17:24+07:00'
+  blankMarkdownFiles: 105824
+  filledMarkdownFiles: 112936
+  generatedAt: '2026-11-29T07:56:33+07:00'
