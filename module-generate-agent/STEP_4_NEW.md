@@ -18,7 +18,8 @@ không tạo rowXX/manifest hay nội dung Summary.** Chỉ giao Worker viết
 Markdown cho từng bài, sau đó cập nhật `status: WRITTEN` trong YAML của bài.
 Prime đọc bảng tổng hợp sau `refresh_menu_status.py` để giao tiếp/khôi phục;
 cuối STEP xác minh mọi bài đã được viết ở mức kỹ thuật. QA Knowledge chuyên sâu
-là STEP 6 NEW; STEP 5 NEW tạo Quiz, Interview và Case Study trước đó.
+là STEP 6 NEW. **STEP 5 NEW có thể tạo Quiz, Interview và Case Study ngay sau
+STEP 3 NEW, song song với STEP 4 NEW**; cả hai phải QA PASS trước STEP 6 NEW.
 
 **Bộ STEP_4.md và worker/STEP_4_WORKER.md cũ giữ nguyên cho workflow legacy**.
 Khi chạy workflow NEW, các chỉ dẫn legacy về Sheet/J3/rowXX/Gradle không được
@@ -152,7 +153,9 @@ vẫn còn Worker ACTIVE chưa được xem là hoàn tất. Báo:
 **Không tự checkpoint** `master.json.CURRENT_STEP.VALUE` hoặc Google Sheets
 J3 theo luồng legacy; checkpoint của workflow NEW (nếu áp dụng) chỉ thao tác
 `module-info.json.CURRENT_STEP.VALUE` sau khi đủ gate và theo chỉ dẫn Prime
-được chốt. Không commit, push,
+được chốt. Nếu STEP 5 NEW đã PASS trước STEP 4, sau `--verify` PASS Prime
+phải kiểm tra lại các gate STEP 5 trước khi checkpoint `"5"`; không ghi lùi
+`CURRENT_STEP.VALUE`. Không commit, push,
 publish, import Oracle, chạy STEP 5 cũ hoặc xóa dữ liệu.
 
 ## 3. Nguồn chuẩn SPECIAL_NOTE
